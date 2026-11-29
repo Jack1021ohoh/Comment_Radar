@@ -6,7 +6,8 @@ GET  /analyze?url=...   streams one analysis to the page as Server-Sent Events
 POST /api/analyze       the same analysis as one JSON reply (for evals and scripts)
 POST /api/ask           a follow-up question about an analyzed video, answered by an agent with the MCP tools
 
-The radar's tools run in radar-mcp, an MCP server this app starts as a subprocess and keeps for its lifetime.
+The radar's tools run in radar-mcp, an MCP server. Locally this app starts it as a subprocess and keeps it for
+its lifetime. With RADAR_MCP_URL set (Cloud Run), it connects to radar-mcp's own service over HTTP instead.
 """
 
 import asyncio
@@ -29,6 +30,7 @@ load_dotenv(HERE / ".env")  # before importing the agents, which read env vars
 
 from agent.logs import setup as setup_logging  # noqa: E402
 from agent.pipeline import analyze, ask, radar_server  # noqa: E402
+from agent.remote import ReconnectingHttp  # noqa: E402
 from radar_mcp.youtube import video_id_from_url  # noqa: E402
 
 log = setup_logging()
@@ -44,9 +46,14 @@ running = asyncio.Semaphore(int(os.environ.get("MAX_CONCURRENT", 3)))
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     server = radar_server()
-    await server.connect()
+    try:
+        await server.connect()
+        log.info("radar-mcp connected")
+    except Exception:
+        if not isinstance(server, ReconnectingHttp):
+            raise  # the subprocess failing to start is a bug, not an outage
+        log.warning("radar-mcp at %s is not reachable yet; the first call will connect", os.environ["RADAR_MCP_URL"])
     app.state.radar = server
-    log.info("radar-mcp connected")
     try:
         yield
     finally:
