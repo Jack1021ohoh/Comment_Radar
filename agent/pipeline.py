@@ -49,7 +49,7 @@ SMALL_MODEL = LitellmModel(model=os.environ.get("SMALL_MODEL", "vertex_ai/gemini
 
 MAX_COMMENTS = int(os.environ.get("MAX_COMMENTS", 3000))  # keeps a first run well inside the graders' 5 minutes
 MAX_INVESTIGATED = int(os.environ.get("MAX_INVESTIGATED", 4))  # groups that get an Investigator and a Defense
-MIN_SCORE = float(os.environ.get("MIN_SCORE", 0.35))  # below this signal score, a group is listed but not investigated
+MIN_SCORE = float(os.environ.get("MIN_SCORE", 0.5))  # below this signal score, a group is listed but not investigated (README: Group detection eval)
 AGENT_TURNS = 8
 # The tools agents may call. fetch_thread, find_groups and report_data stay with the code.
 AGENT_TOOLS = ["thread_overview", "get_group", "get_account", "search_comments"]
