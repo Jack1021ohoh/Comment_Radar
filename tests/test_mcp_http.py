@@ -33,8 +33,9 @@ class RadarProcess:
         self.proc = None
 
     def start(self):
+        self.log = Path(self.env["CACHE_DIR"]) / f"server-{time.time_ns()}.log"
         self.proc = subprocess.Popen([sys.executable, "-m", "radar_mcp.server", "--http"], cwd=ROOT, env=self.env,
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                     stdout=subprocess.DEVNULL, stderr=self.log.open("w"))
         deadline = time.time() + 30
         while time.time() < deadline:
             try:
@@ -74,6 +75,15 @@ def test_tools_over_http(radar):
             await server.cleanup()
 
     check(thread, asyncio.run(main()))
+
+
+def test_sentiment_model_loads_at_start(radar):
+    """As a service, radar-mcp loads the sentiment model before the first analysis asks for it."""
+    process, _ = radar
+    deadline = time.time() + 30
+    while "sentiment model ready" not in process.log.read_text() and time.time() < deadline:
+        time.sleep(0.1)
+    assert "sentiment model ready" in process.log.read_text()
 
 
 def test_survives_restart_and_outage(radar):

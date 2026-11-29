@@ -24,6 +24,7 @@ import logging
 import os
 import random
 import sys
+import threading
 from collections import Counter
 
 from mcp.server.mcpserver import MCPServer
@@ -393,6 +394,16 @@ def report_data(thread_id: str) -> dict:
     }
 
 
+def _preload_sentiment() -> None:
+    """Load the sentiment model now, not on the first analysis (about 20 s on Cloud Run). A call that comes
+    in meanwhile waits for this load (sentiment._load holds a lock) instead of starting another."""
+    try:
+        sentiment._load()
+        log.info("sentiment model ready")
+    except Exception:
+        log.exception("preloading the sentiment model failed; it will load on first use")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Comment Radar MCP server")
     parser.add_argument("--http", action="store_true", help="serve Streamable HTTP at /mcp instead of stdio")
@@ -400,6 +411,9 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8001)))  # Cloud Run sets PORT
     args = parser.parse_args()
     if args.http:
+        # As a service, load the model in the background while the server already answers. Stdio (the local
+        # app, the Inspector) keeps loading on first use, so it starts at once.
+        threading.Thread(target=_preload_sentiment, name="preload-sentiment", daemon=True).start()
         # Stateless: every request stands alone. A stateful session expires after 30 idle minutes and dies
         # with a restart, and the app keeps one connection for its lifetime. The threads live in store, not
         # in the session, so nothing is lost. Access control is Cloud Run IAM (README: Deploy).
