@@ -1,8 +1,9 @@
 # Team guide: how to use Comment Radar, and what is left
 
-Status on 2026-11-24: the base works end to end on YouTube (fetch, sentiment, watching the video, stances,
-groups, Investigator and Defense, report, follow-up questions). 40 tests pass. What's missing is below,
-by owner. Deadline: repo URL on Courseworks by **Wed 12/9, 11:59pm**; presentation on 12/10.
+Status on 2026-11-29: the base works end to end on YouTube (fetch, sentiment, watching the video, stances,
+groups, Investigator and Defense, report, follow-up questions), and it is deployed on Cloud Run as two services:
+https://comment-radar-356172035728.us-central1.run.app (Columbia accounts only). 50 tests pass. What's missing
+is below, by owner. Deadline: repo URL on Courseworks by **Wed 12/9, 11:59pm**; presentation on 12/10.
 
 ## 1. Run it on your machine
 
@@ -12,7 +13,7 @@ uv sync                                  # Python 3.11; first run downloads torc
 cp .env.example .env                     # then fill in the values below
 gcloud auth application-default login    # Gemini runs on Vertex AI with your Google login, no API key
 uv run app.py                            # http://localhost:8000
-uv run --group dev pytest                # 40 tests, free: they never call Gemini or YouTube
+uv run --group dev pytest                # 50 tests, free: they never call Gemini or YouTube
 ```
 
 `.env` needs:
@@ -26,6 +27,9 @@ uv run --group dev pytest                # 40 tests, free: they never call Gemin
 Close memory-hungry apps before a run. On a 16 GB Mac with swap full, the sentiment step went from 45 s to almost 5 minutes.
 
 ## 2. Use it
+
+The live app is https://comment-radar-356172035728.us-central1.run.app: sign in with your Columbia account. While it is
+scaled to zero (see Cloud Run below), the first visit takes about a minute to start and every video is a fresh run.
 
 1. Paste a YouTube video link and press **Scan comments**. A first run takes about 2 to 3 minutes and 100k to 160k Gemini tokens.
 2. Leave **"Fetch the comments again"** unticked to reuse saved data (comments are kept 30 days in `data/cache/`, finished reports until the server restarts). Tick it only when the video got new comments or the fetch code changed.
@@ -56,24 +60,27 @@ Videos tested so far (good grader-task candidates once re-run on the deployed ap
 
 - [ ] **DESIGN.md, written by hand by the team.** No AI: it is checked with Pangram. At most 1,000 words, the 6 required sections. Claude must not write or edit it.
 - [ ] **README "Try it":** replace the TODO grader tasks with 3 videos and what a grader should see. Re-run them on the deployed app first; findings can change as comments change.
-- [ ] **README concepts table:** "Offline eval" is still TODO. Either build it (see ML) or remove the row. Graders check that every concept named is used. The other 5 (own MCP server, parallel fan-out, Generator/Critic, structured output, guardrails) are done.
-- [ ] **submission.json:** add `deploy_url` once deployed. Authors are set.
+- [x] **README concepts table:** all 6 concepts are built, including "Offline eval" (`evals/`).
+- [x] **submission.json:** `deploy_url` is set. Authors are set. Graders need a Columbia account to open it (IAP): check that this is fine with the course staff.
 - [ ] **GitHub collaborators:** add `codeboi07`, `bhuvighosh3`, `nniishhh`, `x` (Settings > Collaborators), if the repo is private.
 - [ ] **Presentation (12/10):** 4 minutes plus 1 of questions, live demo, startup pitch style. Keep a finished report open in another tab in case a live run is slow.
 
 ### Cloud Run deployment
 
-- [ ] Cloud Run > Create service > Continuously deploy from a repository (Cloud Build, `Dockerfile`). Settings in the README's Deploy section: 4 GiB, 2 vCPU, request timeout 900 s, **minimum and maximum instances 1** (reports live in memory; one instance that never scales to zero keeps grader videos instant).
-- [ ] Env vars `VERTEXAI_PROJECT`, `VERTEX_LOCATION=global`; `YOUTUBE_API_KEY` from Secret Manager. The service account needs the Vertex AI User role.
-- [ ] **Time a fresh run on Cloud Run** (tick "Fetch again") on the largest grader video. Graders wait at most 5 minutes per task. If it's close, lower `MAX_COMMENTS` (default 3,000) or raise the CPU.
-- [ ] After each deploy, run the 3 grader videos once so they are cached.
-- [ ] Use a new YouTube API key for the deployment, restricted to the YouTube Data API (the prototype key was shared in chat).
-- [ ] Keep the service running until grades are released.
+Done on 2026-11-29; settings, commands and why are in the README's Deploy section.
+
+- [x] Two services from one image: `comment-radar` (the app, behind IAP for `domain:columbia.edu`) and `radar-mcp` (private: only the app's service account may call it). The university blocks public services, so IAP it is.
+- [x] Env vars and secret: `VERTEXAI_PROJECT`, `VERTEX_LOCATION=global`, `RADAR_MCP_URL` on the app; `YOUTUBE_API_KEY` from Secret Manager on radar-mcp only.
+- [x] **Timed a fresh run:** 2.5 minutes on a 3,000-comment video. Sentiment is most of it; radar-mcp needed 8 vCPU (2 vCPU took over 6 minutes).
+- [x] Continuous deployment: every push to `main` rebuilds and redeploys both services (trigger `deploy-main`, `cloudbuild.yaml`, about 6 minutes). Merging to `main` restarts both, which empties the cached reports.
+- [ ] **Before grading:** set minimum instances back to 1 on both services (they are at 0 now to save credits), then run the 3 grader videos once so they are cached. Command in the README's Deploy section.
+- [ ] Restrict the deployed YouTube key to the YouTube Data API (Credentials page), if it isn't already.
+- [ ] Keep the service running until grades are released; scale to 0 or delete afterwards.
 
 ### ML (sentiment and scoring)
 
 - [ ] **Known sentiment errors** (`cardiffnlp/twitter-roberta-base-sentiment-latest`): misreads sarcasm, labels Chinese and other non-English comments neutral, labels promotional comments neutral. Try `cardiffnlp/twitter-xlm-roberta-base-sentiment` (multilingual) via `SENTIMENT_MODEL`; the seam is `classify` in `radar_mcp/sentiment.py`. Keep it fast: sentiment is the slowest step.
-- [ ] **Offline eval** (`evals/`): a hand-labelled set (e.g. 200 comments from the cached videos) to measure sentiment accuracy and the Labeler's stance accuracy, plus the synthetic threads in `tests/synthetic.py` for group detection. This is what fills the README's "Offline eval" row.
+- [x] **Offline eval** (`evals/`): a hand-labelled set (e.g. 200 comments from the cached videos) to measure sentiment accuracy and the Labeler's stance accuracy, plus the synthetic threads in `tests/synthetic.py` for group detection. This is what fills the README's "Offline eval" row.
 - [ ] Optional: replace the hand weights in `signals.py:score_group` with a trained model. Keep its contract (features in, score and signal contributions out).
 - [ ] Known limit to report: steering by old or bought accounts isn't caught (only new vs established is compared), and a ring spread thinly through a very busy thread isn't caught by account age alone.
 
@@ -81,7 +88,7 @@ Videos tested so far (good grader-task candidates once re-run on the deployed ap
 
 - [ ] **Cross-video lookup:** the same scam script ("Adriana Mcgrath") and 3 of the same accounts appeared under two different channels' videos. A tool that finds a masked account or a phrase across cached threads would show campaigns, not just one section.
 - [ ] More platforms: Bluesky first (a fetcher like `youtube.py` returning `{"video", "comments", "accounts"}`, plus a branch in `resolve`). Meta has no usable API.
-- [ ] Show it working outside our app: connect `uv run python -m radar_mcp.server` to Claude Desktop or the MCP Inspector, and add a screenshot or short note to the README. Good for the "Using your own MCP server" concept.
+- [ ] Show it working outside our app: connect `uv run python -m radar_mcp.server` to Claude Desktop or the MCP Inspector, and add a screenshot or short note to the README. Good for the "Using your own MCP server" concept. The deployed radar-mcp works too: `gcloud run services proxy radar-mcp --region us-central1 --port 8001`, then the Inspector at `http://localhost:8001/mcp`.
 - [ ] Keep the rules in `CLAUDE.md`: anticipated failures raise `ToolError`, nothing printed to stdout, names never leave the server.
 
 ## 4. Costs to watch
@@ -89,5 +96,6 @@ Videos tested so far (good grader-task candidates once re-run on the deployed ap
 - Gemini: about 100k to 160k tokens per new video (watching the video is about 58k, labelling stances about 45k). A follow-up question is about 12k. Re-opening an analyzed video is free.
 - YouTube: 10,000 quota units a day; a 3,000-comment video costs about 100.
 - `WATCH_SECONDS=300` in `.env` halves the video cost if credits run low.
+- Cloud Run: about $3 a day while both services keep one instance warm (radar-mcp's 8 vCPU is most of it); nothing while scaled to zero. Each analysis adds about 2 cents of compute. Images in Artifact Registry are about 4 GB each: delete old ones.
 
 Where things are: [README.md](README.md) (for graders), [CLAUDE.md](CLAUDE.md) (architecture and code seams), [GLOSSARY.md](GLOSSARY.md) (terms).

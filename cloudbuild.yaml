@@ -1,0 +1,30 @@
+# Continuous deployment: the Cloud Build trigger "deploy-main" runs this on every push to main
+# (README: Deploy). One image for both services; each service keeps the settings it was deployed with
+# (vCPU, min instances, secret, service account, IAP): only the image changes.
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args: [build, -t, "$_IMAGE:$SHORT_SHA", .]
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args: [push, "$_IMAGE:$SHORT_SHA"]
+  # radar-mcp first: the app calls it, and a deploy keeps the old revision serving until the new one listens.
+  - id: deploy-radar-mcp
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args: [run, services, update, radar-mcp, --image, "$_IMAGE:$SHORT_SHA", --region, "$_REGION", --quiet]
+  - id: deploy-app
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args: [run, services, update, comment-radar, --image, "$_IMAGE:$SHORT_SHA", --region, "$_REGION", --quiet]
+
+substitutions:
+  _REGION: us-central1
+  _IMAGE: us-central1-docker.pkg.dev/${PROJECT_ID}/comment-radar/radar
+
+options:
+  machineType: E2_HIGHCPU_8  # torch and the model preload take about 6 minutes here
+  logging: CLOUD_LOGGING_ONLY  # required with the trigger's own service account
+  dynamicSubstitutions: true
+
+timeout: 1800s
