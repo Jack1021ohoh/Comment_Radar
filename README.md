@@ -69,6 +69,33 @@ Fine-tuning didn't clearly help. Routing helps most on non-English comments (72%
 
 Comment data and labels are not committed (YouTube data must be deleted after 30 days). To rebuild: `make_sheet.py` → label → `python -m evals.sentiment.evaluate transformer routed`.
 
+## Group detection eval
+
+**Real groups.** `find_groups` ran on 164 recent YouTube comment sections (301k comments, free: no model calls) and found 536 candidate groups. A labelled set of 148 holds every reply-chain group plus a sample of copy-paste groups weighted towards high scores. Claude labelled them against written rules ([CRITERIA.md](evals/groups/CRITERIA.md)); a human checked 20 and agreed on 13 of 15 (87%), and human labels win. 22 are coordinated (finance "advisor" rings, a book promotion, scam bait, identical-praise bots), 126 innocent (stock phrases, fans reacting to the same moment).
+
+| MIN_SCORE | Coordinated kept | Innocent sent to the agents |
+|---|---|---|
+| 0.35 (before) | 22/22 | 111/126 |
+| **0.5 (now)** | **22/22** | **38/126** |
+| 0.55 | 17/22 | 21/126 |
+
+The hand weights rank groups well (ROC AUC 0.937). The threshold was the problem: at 0.35 nearly every innocent group cost an Investigator and a Defense run, and could take a real group's place in the top `MAX_INVESTIGATED`. `MIN_SCORE` is now 0.5.
+
+**Trained weights don't beat the hand weights.** Leave-one-video-out over 78 videos:
+
+| Model | AUC [95% CI] |
+|---|---|
+| **Hand weights** | **0.937** [0.88–0.98] |
+| Logistic regression | 0.926 [0.87–0.98] |
+| Logistic regression, weights ≥ 0 | 0.901 [0.84–0.96] |
+| Gradient boosting | 0.892 [0.82–0.96] |
+
+With 22 coordinated groups there is too little to learn from. The learned weights point the same way as the labelling rules (accounts created together and young accounts matter most), but moving the hand weights that way lowered AUC every time. Retrain when there are 50–100 coordinated groups: `evals/groups/train.py`.
+
+**Made-up groups.** Training on generated sections (`tests/synthetic.py`) learned the generator, not the world: it weighted near-copies as *innocent*. The generated eval stays as a free regression check: `python -m evals.groups.evaluate`.
+
+Comment data and labels are not committed (YouTube data must be deleted after 30 days). To rebuild: `collect.py` → `make_sheet.py` → label → evaluate.
+
 ## Course concepts
 
 | Concept | Group | Where |
@@ -78,7 +105,7 @@ Comment data and labels are not committed (YouTube data must be deleted after 30
 | Generator/Critic | Multi-Agent | Investigator and Defense: [agent/pipeline.py](agent/pipeline.py), [agent/prompts.py](agent/prompts.py) |
 | Structured output | Tools | [agent/schemas.py](agent/schemas.py) |
 | Guardrails | Tools | [agent/guardrails.py](agent/guardrails.py) (output), `check_url` in [app.py](app.py) (input) |
-| Offline eval | Evaluation | `evals/sentiment/` (see [Sentiment eval](#sentiment-eval)) |
+| Offline eval | Evaluation | `evals/` (see [Sentiment eval](#sentiment-eval), [Group detection eval](#group-detection-eval)) |
 
 ## Run it locally
 
