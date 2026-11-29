@@ -129,10 +129,12 @@ Two Cloud Run services from one image (the `Dockerfile`), in one region:
 |---|---|---|
 | Runs | `uv run app.py` (the image's default) | `python -m radar_mcp.server --http` (stateless HTTP at `/mcp`) |
 | Who can reach it | Columbia accounts only: IAP on the service, `roles/iap.httpsResourceAccessor` for `domain:columbia.edu` | Only the app's service account: Cloud Run IAM, `roles/run.invoker` |
-| Size | 1 GiB, 1 vCPU | 4 GiB, 2 vCPU (the sentiment model runs on CPU) |
-| Env | `VERTEXAI_PROJECT`, `VERTEX_LOCATION=global`, `RADAR_MCP_URL=https://<radar-mcp URL>/mcp` | `YOUTUBE_API_KEY` from Secret Manager (the image already sets `HOST` and `PORT`) |
+| Size | 1 GiB, 1 vCPU | 4 GiB, 8 vCPU, second-generation environment (the sentiment model runs on CPU) |
+| Env | `VERTEXAI_PROJECT`, `VERTEX_LOCATION=global`, `RADAR_MCP_URL=https://<radar-mcp URL>/mcp` | `YOUTUBE_API_KEY` from Secret Manager; `OMP_NUM_THREADS` and `MKL_NUM_THREADS` = the vCPU count (the image already sets `HOST` and `PORT`) |
 | Service account | Vertex AI User; Cloud Run Invoker on `radar-mcp` | Secret Manager Secret Accessor on the key |
 
 Both: request timeout 900 s, minimum and maximum instances 1. Reports live in the app's memory and threads in radar-mcp's, so one instance of each that never scales to zero keeps the grader videos instant and follow-up questions working. After each deploy, run the grader videos once and time a fresh run: it must finish well inside 5 minutes.
+
+Sentiment is the slow step on Cloud Run: a 2.0 GHz cloud vCPU runs the model about 10 times slower per thread than an Apple Silicon laptop. On 3,000 comments it took 340 s on 2 vCPU with PyTorch's default threads (the container sees more CPUs than its quota, so threads fight), about 200 s with `OMP_NUM_THREADS=2`, and about 150 s on 8 vCPU. radar-mcp loads the model during startup, before it listens: with request-based billing a container gets CPU only during startup and requests.
 
 The app sends radar-mcp a Google ID token from its service account (`agent/remote.py`), and reconnects if radar-mcp restarted. To try radar-mcp's tools by hand, `gcloud run services proxy radar-mcp --port 8001` and point the MCP Inspector at `http://localhost:8001/mcp`.
