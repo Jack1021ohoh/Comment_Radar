@@ -78,11 +78,8 @@ def test_tools_over_http(radar):
 
 
 def test_sentiment_model_loads_at_start(radar):
-    """As a service, radar-mcp loads the sentiment model before the first analysis asks for it."""
-    process, _ = radar
-    deadline = time.time() + 30
-    while "sentiment model ready" not in process.log.read_text() and time.time() < deadline:
-        time.sleep(0.1)
+    """As a service, radar-mcp loads the sentiment model before it listens, so before any analysis."""
+    process, _ = radar  # the fixture waits until the server listens
     assert "sentiment model ready" in process.log.read_text()
 
 
