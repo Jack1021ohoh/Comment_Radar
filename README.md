@@ -92,6 +92,8 @@ The hand weights rank groups well (ROC AUC 0.937). The threshold was the problem
 
 With 22 coordinated groups there is too little to learn from. The learned weights point the same way as the labelling rules (accounts created together and young accounts matter most), but moving the hand weights that way lowered AUC every time. Retrain when there are 50–100 coordinated groups: `evals/groups/train.py`.
 
+**Known trolls slip through.** As a recall check, comments by accounts Reddit identified as Russian Internet Research Agency trolls ([Zannettou et al. 2019](https://zenodo.org/records/2558433), CC BY 4.0; evaluation only, as Reddit's terms bar training on its data) were mixed into real YouTube sections: 92 Reddit threads where 3 or more trolls commented, keeping their text, reply links and timing. `find_groups` caught **1 of 92**. The trolls used old accounts (median 450 days), wrote their own comments and rarely replied to each other, so no link fires. The radar catches crude campaigns (scam rings, bots, copy-paste) but not careful operators with aged accounts. One trace they leave: 64% of their comments fall in Moscow working hours (9:00–19:00), against an audience in the US. Run it with `python -m evals.groups.reddit_trolls` (data in `data/external/`, not committed).
+
 **Made-up groups.** Training on generated sections (`tests/synthetic.py`) learned the generator, not the world: it weighted near-copies as *innocent*. The generated eval stays as a free regression check: `python -m evals.groups.evaluate`.
 
 Comment data and labels are not committed (YouTube data must be deleted after 30 days). To rebuild: `collect.py` → `make_sheet.py` → label → evaluate.
