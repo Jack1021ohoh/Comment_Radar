@@ -168,7 +168,7 @@ A change to code (`*.py`, `static/`, `Dockerfile`, dependencies) needs a build. 
 **First-time setup**, for reference (APIs: Cloud Run, Cloud Build, Artifact Registry, Secret Manager, IAP, Vertex AI, YouTube Data, Cloud Resource Manager):
 
 ```bash
-P=ieor-4570-509700; R=us-central1; IMAGE=$R-docker.pkg.dev/$P/comment-radar/radar:<commit>
+P=<project-id>; N=<project-number>; R=us-central1; IMAGE=$R-docker.pkg.dev/$P/comment-radar/radar:<commit>
 gcloud storage buckets create gs://$P-radar-cache --location $R --uniform-bucket-level-access --public-access-prevention
 gcloud storage buckets update gs://$P-radar-cache --lifecycle-file=lifecycle.json   # {"rule":[{"action":{"type":"Delete"},"condition":{"age":30}}]}
 gcloud storage buckets add-iam-policy-binding gs://$P-radar-cache \
@@ -183,9 +183,9 @@ gcloud run services add-iam-policy-binding radar-mcp --region $R \
   --member serviceAccount:radar-app@$P.iam.gserviceaccount.com --role roles/run.invoker
 gcloud run deploy comment-radar --image $IMAGE --region $R --service-account radar-app@$P.iam.gserviceaccount.com \
   --no-allow-unauthenticated --iap --cpu 1 --memory 1Gi --timeout 900 --min-instances 1 --max-instances 1 --cpu-boost \
-  --set-env-vars VERTEXAI_PROJECT=$P,VERTEX_LOCATION=global,RADAR_MCP_URL=https://radar-mcp-356172035728.$R.run.app/mcp
+  --set-env-vars VERTEXAI_PROJECT=$P,VERTEX_LOCATION=global,RADAR_MCP_URL=https://radar-mcp-$N.$R.run.app/mcp
 gcloud run services add-iam-policy-binding comment-radar --region $R \
-  --member serviceAccount:service-356172035728@gcp-sa-iap.iam.gserviceaccount.com --role roles/run.invoker
+  --member serviceAccount:service-$N@gcp-sa-iap.iam.gserviceaccount.com --role roles/run.invoker
 gcloud iap web add-iam-policy-binding --resource-type cloud-run --service comment-radar --region $R \
   --member domain:columbia.edu --role roles/iap.httpsResourceAccessor
 ```
