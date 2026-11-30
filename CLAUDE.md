@@ -11,6 +11,8 @@ uv sync                                    # install (Python 3.11)
 uv run app.py                              # web app on http://localhost:8000
 uv run --group dev pytest                  # all tests; never call a model or YouTube
 uv run python -m radar_mcp.server          # the MCP server alone (stdio)
+uv run --env-file .env python -m radar_mcp.server --http    # the MCP server as a service on :8001/mcp; then
+RADAR_MCP_URL=http://127.0.0.1:8001/mcp uv run app.py         # the app against it, as on Cloud Run
 npx @modelcontextprotocol/inspector uv run python -m radar_mcp.server   # try its tools by hand
 uv run python -m radar_mcp.sentiment "I love it" "This is a scam"       # try the sentiment model
 ```
@@ -26,7 +28,7 @@ Running the agents needs `.env` (copy `.env.example`) and `gcloud auth applicati
 
 ## Architecture
 
-`app.py` starts `radar-mcp` as a subprocess (`agent/pipeline.py:radar_server`) and keeps it for the app's lifetime. `agent/pipeline.py:analyze` runs one analysis:
+`app.py` connects to `radar-mcp` once and keeps the connection for its lifetime (`agent/pipeline.py:radar_server`): a subprocess locally, or radar-mcp's own Cloud Run service over HTTP when `RADAR_MCP_URL` is set. `agent/remote.py` adds the Google ID token on https and reconnects after radar-mcp was down. `agent/pipeline.py:analyze` runs one analysis:
 
 1. Code calls MCP tools: `fetch_thread`, then in parallel `analyze_sentiment` and the sides check: `stance_sample` → the Watcher (`agent/video.py`, Gemini watches the YouTube link via google-genai, not an agent) → Labeler agents in parallel batches (`label_stances`) → `save_stances`. Then `find_groups`. A failure in the sides check skips it, not the run; a thread that already has stances skips it.
 2. For each group with score ≥ `MIN_SCORE` (top `MAX_INVESTIGATED`), in parallel: Investigator → Defense. Both are agents with the read-only MCP tools in `AGENT_TOOLS` and structured output (`agent/schemas.py`).
@@ -41,9 +43,10 @@ A failed agent costs its group the review, not the run. Every agent has the `gro
 
 - `server.py`: the tools. Anticipated failures raise `ToolError` so the client sees the message; any other exception reaches the client only as "Error executing tool <name>".
 - `resolve(url)` maps a link to a platform. A new platform needs a fetcher module like `youtube.py` that returns the same `{"video", "comments", "accounts"}` shape, and a branch in `resolve` and `fetch_thread`.
-- `store.py`: threads in memory plus `data/cache/`. YouTube data older than 30 days is deleted, not served (developer policy).
+- `store.py`: threads in memory plus `CACHE_DIR` (`data/cache/` locally; on Cloud Run a Cloud Storage bucket that deletes each file 30 days after its last write). YouTube data older than 30 days is deleted, not served (developer policy), so rewrite a cached file only when its content changes: a write restarts the bucket's 30 days.
 - Names never leave the server: tools return masked ids (`signals.mask`).
 - Never print to stdout in the server: it is the MCP channel. Log to stderr.
+- `--http` serves stateless HTTP, so radar-mcp can restart under the app: keep state in `store`, never in the MCP session.
 
 ### Signals and ML (ML owner)
 
@@ -63,6 +66,8 @@ A failed agent costs its group the review, not the run. Every agent has the `gro
 
 ## Runtime
 
-- Finished reports are kept in memory by video id (`reports` in `app.py`), so Cloud Run must run one instance.
+- Two Cloud Run services, each exactly one instance: the app keeps finished reports in memory by video id (`reports` in `app.py`), and radar-mcp keeps threads in memory (`store.py`). A follow-up needs both. The app is reachable only by Columbia accounts (IAP); radar-mcp only by the app's service account (Cloud Run IAM). README: Deploy.
+- `YOUTUBE_API_KEY` lives with radar-mcp. The app needs it only when it starts radar-mcp as a subprocess.
+- A push to `main` deploys: the Cloud Build trigger `deploy-main` runs `cloudbuild.yaml` (one image, radar-mcp then the app; about 6 minutes). Merging restarts both services, which empties the app's cached reports (radar-mcp's threads survive in its bucket). To deploy from a local folder instead: README, Deploy.
 - Logs: `logs/radar.log` and stderr. Each analysis saves a JSON record to `logs/runs/` (off on Cloud Run).
 - The page escapes everything from the server with `esc()`: comment text is written by strangers.

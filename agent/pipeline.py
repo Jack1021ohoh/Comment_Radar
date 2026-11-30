@@ -32,9 +32,9 @@ import litellm
 from agents import Agent, ModelSettings, RunHooks, Runner
 from agents.exceptions import OutputGuardrailTripwireTriggered
 from agents.extensions.models.litellm_model import LitellmModel
-from agents.mcp import MCPServerStdio, create_static_tool_filter
+from agents.mcp import MCPServer, MCPServerStdio, create_static_tool_filter
 
-from . import prompts
+from . import prompts, remote
 from .guardrails import accusations, groups_not_people, scrub
 from .logs import save_run, setup as setup_logging
 from .schemas import Defense, Finding, StanceLabels, Summary
@@ -67,21 +67,38 @@ def settings(agent: str, effort: str = "", timeout: int = 60) -> ModelSettings:
         **({"reasoning_effort": effort} if effort else {})})
 
 
-def radar_server() -> MCPServerStdio:
-    """radar-mcp as a subprocess. The env is passed on whole: the MCP client otherwise drops YOUTUBE_API_KEY."""
+def radar_server() -> MCPServer:
+    """radar-mcp: its own service at RADAR_MCP_URL (Cloud Run), or else a subprocess of this app.
+
+    The subprocess gets the env whole: the MCP client otherwise drops YOUTUBE_API_KEY. A remote radar-mcp
+    holds the key itself, and gets a Google ID token on https (agent/remote.py)."""
+    common = {"name": "radar", "cache_tools_list": True, "client_session_timeout_seconds": 600,
+              "tool_filter": create_static_tool_filter(allowed_tool_names=AGENT_TOOLS)}
+    url = os.environ.get("RADAR_MCP_URL")
+    if url:
+        # One tool call is one HTTP request, and analyze_sentiment on a CPU can take minutes.
+        params = {"url": url, "timeout": 600, "sse_read_timeout": 600}
+        if remote.needs_token(url):
+            params["auth"] = remote.IdTokenAuth(remote.audience_of(url))
+        return remote.ReconnectingHttp(params=params, **common)
     return MCPServerStdio(
         params={"command": sys.executable, "args": ["-m", "radar_mcp.server"], "cwd": str(ROOT), "env": dict(os.environ)},
-        name="radar", cache_tools_list=True, client_session_timeout_seconds=600,
-        tool_filter=create_static_tool_filter(allowed_tool_names=AGENT_TOOLS))
+        **common)
 
 
 class RadarError(Exception):
     """A failure to show the user as is, like comments being turned off."""
 
 
-async def call(server: MCPServerStdio, tool: str, args: dict) -> dict:
+async def call(server: MCPServer, tool: str, args: dict) -> dict:
     """Call an MCP tool from code and return its JSON result."""
-    result = await server.call_tool(tool, args)
+    try:
+        result = await server.call_tool(tool, args)
+    except Exception as e:
+        if remote.unreachable(e):
+            log.warning("radar-mcp unreachable on %s: %s", tool, e)
+            raise RadarError("The radar's data service is unavailable right now. Try again in a minute.") from e
+        raise
     text = "".join(getattr(c, "text", "") for c in result.content)
     if result.is_error:
         raise RadarError(re.sub(r"^Error executing tool \w+: ", "", text) or f"{tool} failed")
@@ -114,7 +131,7 @@ class Usage(RunHooks):
         return {k: sum(a[k] for a in self.by_agent.values()) for k in ("input", "output", "calls")}
 
 
-def make_agents(server: MCPServerStdio) -> dict[str, Agent]:
+def make_agents(server: MCPServer) -> dict[str, Agent]:
     common = {"mcp_servers": [server], "output_guardrails": [groups_not_people]}
     return {
         "investigator": Agent(name="Investigator", instructions=prompts.INVESTIGATOR, model=MODEL,
@@ -202,7 +219,7 @@ def verdict_of(groups: list[dict]) -> dict:
     return {"level": level, "text": text, "top_confidence": best}
 
 
-async def analyze(url: str, server: MCPServerStdio, emit=lambda event: None, *, fresh: bool = False,
+async def analyze(url: str, server: MCPServer, emit=lambda event: None, *, fresh: bool = False,
                   run_id: str | None = None) -> dict:
     """Analyze one link. emit(event) receives progress events for the page. Returns the report."""
     run_id = run_id or str(uuid.uuid4())
@@ -368,7 +385,7 @@ def report_brief(report: dict) -> dict:
     }
 
 
-async def ask(question: str, report: dict, history: list[dict], server: MCPServerStdio) -> dict:
+async def ask(question: str, report: dict, history: list[dict], server: MCPServer) -> dict:
     """Answer one follow-up question about a report. history: earlier [{"question", "answer"}], oldest first."""
     hooks = Usage()
     started = time.time()

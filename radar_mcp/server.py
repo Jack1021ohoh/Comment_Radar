@@ -4,7 +4,7 @@ Fetching, sentiment, coordination signals and lookups all live here, so any MCP 
 radar: our agents, Claude Desktop, or the MCP Inspector.
 
     uv run python -m radar_mcp.server                               # stdio (what app.py starts)
-    uv run python -m radar_mcp.server --http --port 8001            # Streamable HTTP at /mcp
+    uv run python -m radar_mcp.server --http --port 8001            # Streamable HTTP at /mcp (Cloud Run)
     npx @modelcontextprotocol/inspector uv run python -m radar_mcp.server
 
 Typical order: fetch_thread -> analyze_sentiment -> (stance_sample -> label them -> save_stances) -> find_groups,
@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import datetime as dt
+import json
 import logging
 import os
 import random
@@ -35,7 +36,7 @@ logging.basicConfig(level=logging.INFO, stream=sys.stderr,  # stdout is the MCP 
                     format="%(asctime)s %(levelname)s radar-mcp %(message)s")
 log = logging.getLogger("radar")
 # httpx logs every request URL at INFO, and YouTube's URLs carry the API key.
-for noisy in ("httpx", "httpcore"):
+for noisy in ("httpx", "httpx2", "httpcore"):
     logging.getLogger(noisy).setLevel(logging.WARNING)
 
 DEFAULT_MAX_COMMENTS = int(os.environ.get("MAX_COMMENTS", 3000))
@@ -232,6 +233,10 @@ def save_stances(thread_id: str, brief: dict, stances: dict[str, str]) -> dict:
             "by_stance": dict(Counter(clean.values()))}
 
 
+def _as_json(value) -> str:
+    return json.dumps(value, sort_keys=True, default=str)
+
+
 @mcp.tool()
 async def find_groups(thread_id: str) -> dict:
     """Find candidate groups of accounts that act together (near-copy comments, young accounts replying
@@ -241,7 +246,11 @@ async def find_groups(thread_id: str) -> dict:
     result = await asyncio.to_thread(signals.find_groups, thread["video"], thread["comments"], thread["accounts"],
                                      thread.get("sentiment") or {}, thread.get("stances") or {},
                                      (thread.get("brief") or {}).get("sides") or [])
-    store.update(thread_id, analysis=result)
+    # Rewrite the cached file only when the groups changed. On a Cloud Storage cache a write resets the file's
+    # age, and the bucket deletes files 30 days after their last write (YouTube's limit, README: Deploy): a
+    # repeat analysis of a cached video gives the same result, so the file keeps its first-analysis age.
+    if _as_json(result) != _as_json(thread.get("analysis")):
+        store.update(thread_id, analysis=result)
     return {
         "thread_id": thread_id,
         "groups": [_group_summary(g, thread) for g in result["groups"]],
@@ -393,14 +402,31 @@ def report_data(thread_id: str) -> dict:
     }
 
 
+def _preload_sentiment() -> None:
+    """Load the sentiment model now, not on the first analysis (about 20 s on Cloud Run)."""
+    try:
+        sentiment._load()
+        log.info("sentiment model ready")
+    except Exception:
+        log.exception("preloading the sentiment model failed; it will load on first use")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Comment Radar MCP server")
-    parser.add_argument("--http", action="store_true", help="serve Streamable HTTP instead of stdio")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8001)
+    parser.add_argument("--http", action="store_true", help="serve Streamable HTTP at /mcp instead of stdio")
+    parser.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))  # Cloud Run: 0.0.0.0
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8001)))  # Cloud Run sets PORT
     args = parser.parse_args()
     if args.http:
-        mcp.run("streamable-http", host=args.host, port=args.port)
+        # As a service, load the model before listening. Not in a background thread: with request-based
+        # billing Cloud Run gives CPU only during startup and requests, so a load after startup crawls.
+        # A deploy keeps the old revision serving until this one listens. Stdio (the local app, the
+        # Inspector) keeps loading on first use, so it starts at once.
+        _preload_sentiment()
+        # Stateless: every request stands alone. A stateful session expires after 30 idle minutes and dies
+        # with a restart, and the app keeps one connection for its lifetime. The threads live in store, not
+        # in the session, so nothing is lost. Access control is Cloud Run IAM (README: Deploy).
+        mcp.run("streamable-http", host=args.host, port=args.port, stateless_http=True, json_response=True)
     else:
         mcp.run()
 

@@ -4,7 +4,7 @@ Paste a YouTube video link. Comment Radar **watches the video**, reads every com
 
 It reports groups with evidence, never single people: accounts appear only as masked ids.
 
-**Live app:** TODO (Cloud Run URL)
+**Live app:** https://comment-radar-356172035728.us-central1.run.app (sign in with a Columbia account; see [Deploy](#deploy) for why).
 
 ## Try it
 
@@ -14,7 +14,7 @@ It reports groups with evidence, never single people: accounts appear only as ma
 2. **An ordinary livestream.** Paste `TODO`. Comments arrive in a burst, but no group holds up: the Defense points to the livestream, and the verdict is "No clear coordination found".
 3. **TODO third task.**
 
-A first run takes about 2 to 3 minutes and 100k to 160k Gemini tokens (most of it watching the video). A video analyzed before comes back instantly, so the videos above are analyzed once after each deploy.
+A first run takes about 2.5 minutes on the live app and 100k to 160k Gemini tokens (most of it watching the video). A video analyzed before comes back instantly while the app keeps running, so the videos above are analyzed once after each deploy.
 
 ## How it works
 
@@ -39,13 +39,15 @@ link ─► radar-mcp: fetch comments + profiles ─┬─► sentiment model �
 6. Code decides the verdict from their structured outputs; a **Reporter** writes the headline.
 7. **Ask the radar**: follow-up questions in any language. An Analyst agent answers with the same MCP tools (it can search and count comments), so answers carry numbers from the data.
 
+On Cloud Run this is two services: the app (the page, the order of steps, every Gemini call) and radar-mcp (YouTube, the data, the sentiment model, the statistics). They talk only over MCP. See [Deploy](#deploy).
+
 ## How much of a section it reads
 
 The unit is the **reply thread**, not the comment. Rings that bait viewers live in the replies: under one video in our tests, 20 new accounts promoted two "trading coaches" in 21 comments across two reply threads. Our first version read only the replies YouTube sends along with each thread (up to 5) and saw 6 of those 21 comments. Reading threads whole is what makes rings like this visible.
 
 - **Up to 3,000 comments, the section is read in full.** Every thread, every reply. The baseline rates (young accounts, uploads, timing) are then exact for the section, with no sampling error, and a group is compared with the whole section it sits in.
 - **Above 3,000, the newest threads are read whole and older ones are skipped.** The page says how much was read. Threads are never cut and never sampled at random: a ring sits in one thread, so a random sample of 30% of the comments keeps 3 or more of a 5-account ring only 16% of the time (binomial, n = 5, p = 0.3), and a group needs 3.
-- **Why 3,000.** It is a time limit, not a statistical one: graders wait at most 5 minutes per task, and the sentiment model runs on a CPU (about 15 ms a comment on a laptop, slower on a small Cloud Run instance). At 3,000 a first run takes about 2 to 3 minutes. `MAX_COMMENTS` raises it, up to 10,000.
+- **Why 3,000.** It is a time limit, not a statistical one: graders wait at most 5 minutes per task, and the sentiment model runs on a CPU (about 6 ms a comment on an Apple Silicon laptop, about 45 ms on radar-mcp's 8 Cloud Run vCPUs). At 3,000 a first run takes about 2.5 minutes on the live app. `MAX_COMMENTS` raises it, up to 10,000.
 
 When a thread is busy, young accounts appear in it by chance. The radar tests each stretch of replies between two young accounts: if young accounts are, say, 4% of the section, 5 young accounts in 6 consecutive replies has a chance of about 1 in 1.7 million, while 2 in 20 happens 19% of the time. Because many stretches are tested, a link needs p < 0.001.
 
@@ -102,7 +104,7 @@ Comment data and labels are not committed (YouTube data must be deleted after 30
 
 | Concept | Group | Where |
 |---|---|---|
-| Using your own MCP server | Coding Agents | [radar_mcp/server.py](radar_mcp/server.py); connected in [agent/pipeline.py](agent/pipeline.py) (`radar_server`) |
+| Using your own MCP server | Coding Agents | [radar_mcp/server.py](radar_mcp/server.py), deployed as its own Cloud Run service; connected over Streamable HTTP in [agent/pipeline.py](agent/pipeline.py) (`radar_server`) and [agent/remote.py](agent/remote.py) (ID token, reconnect) |
 | Parallel fan-out | Multi-Agent | [agent/pipeline.py](agent/pipeline.py): `label_stances` (Labeler batches) and `review` (every group), each with `asyncio.gather` |
 | Generator/Critic | Multi-Agent | Investigator and Defense: [agent/pipeline.py](agent/pipeline.py), [agent/prompts.py](agent/prompts.py) |
 | Structured output | Tools | [agent/schemas.py](agent/schemas.py) |
@@ -121,11 +123,73 @@ uv run app.py                # http://localhost:8000
 uv run --group dev pytest    # tests; they never call a model or YouTube
 ```
 
+The app starts radar-mcp as a subprocess. To run them as two services, as on Cloud Run: `uv run --env-file .env python -m radar_mcp.server --http` (port 8001), then `RADAR_MCP_URL=http://127.0.0.1:8001/mcp uv run app.py`.
+
 ## Deploy
 
-Cloud Run, continuous deployment from GitHub (Cloud Run > Create service > Continuously deploy from a repository > Cloud Build, Dockerfile). Settings:
+Two Cloud Run services from one image (the `Dockerfile`), in project `ieor-4570-509700`, region `us-central1`:
 
-- Memory 4 GiB, 2 vCPU (the sentiment model runs on CPU).
-- Request timeout 900 s; minimum and maximum instances 1. Finished reports are kept in memory, so one instance that never scales to zero keeps the grader videos instant. After each deploy, run the grader videos once and time a fresh run: it must finish well inside 5 minutes.
-- Env: `VERTEXAI_PROJECT`, `VERTEX_LOCATION=global`; `YOUTUBE_API_KEY` from Secret Manager.
-- The service account needs the Vertex AI User role.
+| | `comment-radar` (the app) | `radar-mcp` (the MCP server) |
+|---|---|---|
+| URL | https://comment-radar-356172035728.us-central1.run.app | https://radar-mcp-356172035728.us-central1.run.app/mcp |
+| Runs | `uv run app.py` (the image's default) | `uv run --no-dev python -m radar_mcp.server --http` (stateless HTTP at `/mcp`) |
+| Who can reach it | Columbia accounts only: IAP on the service, `roles/iap.httpsResourceAccessor` for `domain:columbia.edu` (the university blocks public services) | Only the app's service account: Cloud Run IAM, `roles/run.invoker` |
+| Size | 1 GiB, 1 vCPU | 4 GiB, 8 vCPU, second-generation environment (the sentiment model runs on CPU) |
+| Env | `VERTEXAI_PROJECT`, `VERTEX_LOCATION=global`, `RADAR_MCP_URL=https://<radar-mcp URL>/mcp` | `YOUTUBE_API_KEY` from Secret Manager (`youtube-api-key`); `CACHE_DIR=/cache`, the cache bucket mounted there; `OMP_NUM_THREADS` and `MKL_NUM_THREADS` = the vCPU count (the image already sets `HOST` and `PORT`) |
+| Service account | `radar-app`: Vertex AI User; Cloud Run Invoker on `radar-mcp` | `radar-mcp`: Secret Manager Secret Accessor on the key; Storage Object User on the cache bucket |
+
+Both: request timeout 900 s, at most 1 instance. Reports live in the app's memory and threads in radar-mcp's:
+
+- **For grading, minimum instances 1** on both, so the grader videos stay instant and follow-up questions work. Then analyze the grader videos once.
+- **Otherwise, minimum instances 0**, to save credits: nothing is billed while idle, but the first visit after a quiet spell takes about a minute to start, and the app's reports are gone. A video analyzed before still reuses radar-mcp's cache (below): about 30 s and 45k tokens instead of 2.5 minutes and 150k.
+
+```bash
+for s in comment-radar radar-mcp; do gcloud run services update $s --region us-central1 --min-instances 1; done   # 0 to scale down
+```
+
+**Cache bucket.** radar-mcp keeps each fetched thread, with its sentiment labels, stances and groups, in the private bucket `ieor-4570-509700-radar-cache` (a Cloud Storage volume at `/cache`), so a restart doesn't fetch, label or watch again, and follow-up questions keep working. The files hold commenters' channel ids and names, so only radar-mcp's account can read them. YouTube's developer policies allow keeping API data for 30 days: `store.py` refuses and deletes an older thread, and the bucket deletes every file 30 days after its last write. radar-mcp rewrites a file only when its content changes, so a repeat analysis doesn't extend that.
+
+**Deploying a change.** Both services run one image, built from the `Dockerfile` (Python, the libraries, the sentiment model and the code). [cloudbuild.yaml](cloudbuild.yaml) builds it (about 6 minutes), pushes it to the `comment-radar` image repository, then points radar-mcp and then the app at it; each service keeps its other settings. Run it either way:
+
+- **Merge to `main`**: the trigger below runs it on GitHub's copy of `main`. Watch it under Cloud Build > History.
+- **From your machine**, to deploy what is in your folder (committed or not; commit first so the image tag names a commit):
+
+  ```bash
+  P=ieor-4570-509700
+  gcloud builds submit . --config cloudbuild.yaml --region us-central1 \
+    --service-account=projects/$P/serviceAccounts/radar-deploy@$P.iam.gserviceaccount.com \
+    --substitutions=SHORT_SHA=$(git rev-parse --short HEAD)
+  ```
+
+A change to code (`*.py`, `static/`, `Dockerfile`, dependencies) needs a build. A change to a Cloud Run setting (CPU, memory, instances, env vars, the bucket) doesn't: `gcloud run services update <service> --region us-central1 ...` applies it in about a minute. Every build adds a 4 GB image: delete the ones no service uses (`gcloud artifacts docker images list us-central1-docker.pkg.dev/$P/comment-radar --include-tags`).
+
+**Continuous deployment.** The Cloud Build trigger `deploy-main` runs [cloudbuild.yaml](cloudbuild.yaml) on every push to `main`: it builds the image once (about 6 minutes), then updates radar-mcp and then the app to it. Only the image changes; each service keeps its settings. Pushes that change only docs, tests or evals are skipped. The trigger runs as `radar-deploy`, which may push to the `comment-radar` image repository, update the two services (Cloud Run Developer on each) and act as `radar-app` and `radar-mcp`. The GitHub connection is `github` (Cloud Build, 2nd gen, `us-central1`), through the Google Cloud Build app on Jack1021ohoh.
+
+**First-time setup**, for reference (APIs: Cloud Run, Cloud Build, Artifact Registry, Secret Manager, IAP, Vertex AI, YouTube Data, Cloud Resource Manager):
+
+```bash
+P=ieor-4570-509700; R=us-central1; IMAGE=$R-docker.pkg.dev/$P/comment-radar/radar:<commit>
+gcloud storage buckets create gs://$P-radar-cache --location $R --uniform-bucket-level-access --public-access-prevention
+gcloud storage buckets update gs://$P-radar-cache --lifecycle-file=lifecycle.json   # {"rule":[{"action":{"type":"Delete"},"condition":{"age":30}}]}
+gcloud storage buckets add-iam-policy-binding gs://$P-radar-cache \
+  --member serviceAccount:radar-mcp@$P.iam.gserviceaccount.com --role roles/storage.objectUser
+gcloud builds submit . --tag $IMAGE --region $R --machine-type e2-highcpu-8 --timeout 1800s
+gcloud run deploy radar-mcp --image $IMAGE --region $R --service-account radar-mcp@$P.iam.gserviceaccount.com \
+  --command uv --args=run,--no-dev,python,-m,radar_mcp.server,--http --no-allow-unauthenticated \
+  --cpu 8 --memory 4Gi --execution-environment gen2 --timeout 900 --min-instances 1 --max-instances 1 --cpu-boost \
+  --set-secrets YOUTUBE_API_KEY=youtube-api-key:latest --set-env-vars OMP_NUM_THREADS=8,MKL_NUM_THREADS=8,CACHE_DIR=/cache \
+  --add-volume name=cache,type=cloud-storage,bucket=$P-radar-cache --add-volume-mount volume=cache,mount-path=/cache
+gcloud run services add-iam-policy-binding radar-mcp --region $R \
+  --member serviceAccount:radar-app@$P.iam.gserviceaccount.com --role roles/run.invoker
+gcloud run deploy comment-radar --image $IMAGE --region $R --service-account radar-app@$P.iam.gserviceaccount.com \
+  --no-allow-unauthenticated --iap --cpu 1 --memory 1Gi --timeout 900 --min-instances 1 --max-instances 1 --cpu-boost \
+  --set-env-vars VERTEXAI_PROJECT=$P,VERTEX_LOCATION=global,RADAR_MCP_URL=https://radar-mcp-356172035728.$R.run.app/mcp
+gcloud run services add-iam-policy-binding comment-radar --region $R \
+  --member serviceAccount:service-356172035728@gcp-sa-iap.iam.gserviceaccount.com --role roles/run.invoker
+gcloud iap web add-iam-policy-binding --resource-type cloud-run --service comment-radar --region $R \
+  --member domain:columbia.edu --role roles/iap.httpsResourceAccessor
+```
+
+**Why radar-mcp has 8 vCPU.** Sentiment is the slow step on Cloud Run: a 2.0 GHz cloud vCPU runs the model about 10 times slower per thread than an Apple Silicon laptop, which does the matrix math on a dedicated unit. On 3,000 comments sentiment took 340 s on 2 vCPU with PyTorch's default threads (the container sees more CPUs than its quota, so threads fight), about 200 s with `OMP_NUM_THREADS=2`, and about 140 s on 8 vCPU, which brings a first run to about 2.5 minutes. radar-mcp loads the model during startup, before it listens: with request-based billing a container gets CPU only during startup and requests. Idle cost with minimum instances 1 is about $3 a day for both services.
+
+The app sends radar-mcp a Google ID token from its service account (`agent/remote.py`), and reconnects if radar-mcp restarted. To try radar-mcp's tools by hand: `gcloud run services proxy radar-mcp --region us-central1 --port 8001`, then point the MCP Inspector at `http://localhost:8001/mcp`.
