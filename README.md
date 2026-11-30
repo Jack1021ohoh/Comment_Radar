@@ -149,6 +149,20 @@ for s in comment-radar radar-mcp; do gcloud run services update $s --region us-c
 
 **Cache bucket.** radar-mcp keeps each fetched thread, with its sentiment labels, stances and groups, in the private bucket `ieor-4570-509700-radar-cache` (a Cloud Storage volume at `/cache`), so a restart doesn't fetch, label or watch again, and follow-up questions keep working. The files hold commenters' channel ids and names, so only radar-mcp's account can read them. YouTube's developer policies allow keeping API data for 30 days: `store.py` refuses and deletes an older thread, and the bucket deletes every file 30 days after its last write. radar-mcp rewrites a file only when its content changes, so a repeat analysis doesn't extend that.
 
+**Deploying a change.** Both services run one image, built from the `Dockerfile` (Python, the libraries, the sentiment model and the code). [cloudbuild.yaml](cloudbuild.yaml) builds it (about 6 minutes), pushes it to the `comment-radar` image repository, then points radar-mcp and then the app at it; each service keeps its other settings. Run it either way:
+
+- **Merge to `main`**: the trigger below runs it on GitHub's copy of `main`. Watch it under Cloud Build > History.
+- **From your machine**, to deploy what is in your folder (committed or not; commit first so the image tag names a commit):
+
+  ```bash
+  P=ieor-4570-509700
+  gcloud builds submit . --config cloudbuild.yaml --region us-central1 \
+    --service-account=projects/$P/serviceAccounts/radar-deploy@$P.iam.gserviceaccount.com \
+    --substitutions=SHORT_SHA=$(git rev-parse --short HEAD)
+  ```
+
+A change to code (`*.py`, `static/`, `Dockerfile`, dependencies) needs a build. A change to a Cloud Run setting (CPU, memory, instances, env vars, the bucket) doesn't: `gcloud run services update <service> --region us-central1 ...` applies it in about a minute. Every build adds a 4 GB image: delete the ones no service uses (`gcloud artifacts docker images list us-central1-docker.pkg.dev/$P/comment-radar --include-tags`).
+
 **Continuous deployment.** The Cloud Build trigger `deploy-main` runs [cloudbuild.yaml](cloudbuild.yaml) on every push to `main`: it builds the image once (about 6 minutes), then updates radar-mcp and then the app to it. Only the image changes; each service keeps its settings. Pushes that change only docs, tests or evals are skipped. The trigger runs as `radar-deploy`, which may push to the `comment-radar` image repository, update the two services (Cloud Run Developer on each) and act as `radar-app` and `radar-mcp`. The GitHub connection is `github` (Cloud Build, 2nd gen, `us-central1`), through the Google Cloud Build app on Jack1021ohoh.
 
 **First-time setup**, for reference (APIs: Cloud Run, Cloud Build, Artifact Registry, Secret Manager, IAP, Vertex AI, YouTube Data, Cloud Resource Manager):

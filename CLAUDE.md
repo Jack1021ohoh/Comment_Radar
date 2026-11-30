@@ -68,6 +68,6 @@ A failed agent costs its group the review, not the run. Every agent has the `gro
 
 - Two Cloud Run services, each exactly one instance: the app keeps finished reports in memory by video id (`reports` in `app.py`), and radar-mcp keeps threads in memory (`store.py`). A follow-up needs both. The app is reachable only by Columbia accounts (IAP); radar-mcp only by the app's service account (Cloud Run IAM). README: Deploy.
 - `YOUTUBE_API_KEY` lives with radar-mcp. The app needs it only when it starts radar-mcp as a subprocess.
-- A push to `main` deploys: the Cloud Build trigger `deploy-main` runs `cloudbuild.yaml` (one image, radar-mcp then the app; about 6 minutes). Merging restarts both services, which empties the cached reports and threads.
+- A push to `main` deploys: the Cloud Build trigger `deploy-main` runs `cloudbuild.yaml` (one image, radar-mcp then the app; about 6 minutes). Merging restarts both services, which empties the app's cached reports (radar-mcp's threads survive in its bucket). To deploy from a local folder instead: README, Deploy.
 - Logs: `logs/radar.log` and stderr. Each analysis saves a JSON record to `logs/runs/` (off on Cloud Run).
 - The page escapes everything from the server with `esc()`: comment text is written by strangers.
