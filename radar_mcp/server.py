@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import datetime as dt
+import json
 import logging
 import os
 import random
@@ -232,6 +233,10 @@ def save_stances(thread_id: str, brief: dict, stances: dict[str, str]) -> dict:
             "by_stance": dict(Counter(clean.values()))}
 
 
+def _as_json(value) -> str:
+    return json.dumps(value, sort_keys=True, default=str)
+
+
 @mcp.tool()
 async def find_groups(thread_id: str) -> dict:
     """Find candidate groups of accounts that act together (near-copy comments, young accounts replying
@@ -241,7 +246,11 @@ async def find_groups(thread_id: str) -> dict:
     result = await asyncio.to_thread(signals.find_groups, thread["video"], thread["comments"], thread["accounts"],
                                      thread.get("sentiment") or {}, thread.get("stances") or {},
                                      (thread.get("brief") or {}).get("sides") or [])
-    store.update(thread_id, analysis=result)
+    # Rewrite the cached file only when the groups changed. On a Cloud Storage cache a write resets the file's
+    # age, and the bucket deletes files 30 days after their last write (YouTube's limit, README: Deploy): a
+    # repeat analysis of a cached video gives the same result, so the file keeps its first-analysis age.
+    if _as_json(result) != _as_json(thread.get("analysis")):
+        store.update(thread_id, analysis=result)
     return {
         "thread_id": thread_id,
         "groups": [_group_summary(g, thread) for g in result["groups"]],

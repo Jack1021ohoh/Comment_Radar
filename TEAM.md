@@ -29,7 +29,8 @@ Close memory-hungry apps before a run. On a 16 GB Mac with swap full, the sentim
 ## 2. Use it
 
 The live app is https://comment-radar-356172035728.us-central1.run.app: sign in with your Columbia account. While it is
-scaled to zero (see Cloud Run below), the first visit takes about a minute to start and every video is a fresh run.
+scaled to zero (see Cloud Run below), the first visit takes about a minute to start. A video analyzed before reuses
+radar-mcp's cache bucket (no new fetch, sentiment or video watching), so it takes about 30 s and 45k tokens.
 
 1. Paste a YouTube video link and press **Scan comments**. A first run takes about 2 to 3 minutes and 100k to 160k Gemini tokens.
 2. Leave **"Fetch the comments again"** unticked to reuse saved data (comments are kept 30 days in `data/cache/`, finished reports until the server restarts). Tick it only when the video got new comments or the fetch code changed.
@@ -73,6 +74,7 @@ Done on 2026-11-29; settings, commands and why are in the README's Deploy sectio
 - [x] Env vars and secret: `VERTEXAI_PROJECT`, `VERTEX_LOCATION=global`, `RADAR_MCP_URL` on the app; `YOUTUBE_API_KEY` from Secret Manager on radar-mcp only.
 - [x] **Timed a fresh run:** 2.5 minutes on a 3,000-comment video. Sentiment is most of it; radar-mcp needed 8 vCPU (2 vCPU took over 6 minutes).
 - [x] Continuous deployment: every push to `main` rebuilds and redeploys both services (trigger `deploy-main`, `cloudbuild.yaml`, about 6 minutes). Merging to `main` restarts both, which empties the cached reports.
+- [x] radar-mcp caches threads in a private Cloud Storage bucket (deleted after 30 days), so restarts don't fetch, label or watch again.
 - [ ] **Before grading:** set minimum instances back to 1 on both services (they are at 0 now to save credits), then run the 3 grader videos once so they are cached. Command in the README's Deploy section.
 - [ ] Restrict the deployed YouTube key to the YouTube Data API (Credentials page), if it isn't already.
 - [ ] Keep the service running until grades are released; scale to 0 or delete afterwards.

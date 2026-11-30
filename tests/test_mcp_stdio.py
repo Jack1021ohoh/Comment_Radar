@@ -55,3 +55,25 @@ def test_tools_over_stdio(monkeypatch, tmp_path):
             await server.cleanup()
 
     check(t, asyncio.run(main()))
+
+
+def test_repeat_analysis_leaves_the_cache_file_alone(monkeypatch, tmp_path):
+    """The bucket deletes a file 30 days after its last write, so a repeat analysis must not rewrite it."""
+    from radar_mcp import server
+
+    t = cached_thread(tmp_path)
+    monkeypatch.setenv("CACHE_DIR", str(tmp_path))
+    file = tmp_path / "youtube_abcdefghijk.json"
+
+    async def main():
+        await server.fetch_thread(URL)
+        await server.analyze_sentiment(t["thread_id"])
+        first = await server.find_groups(t["thread_id"])
+        written = file.stat().st_mtime_ns
+        server.store._threads.clear()  # as after a restart: the thread comes back from the file
+        again = await server.find_groups(t["thread_id"])
+        return first, again, written
+
+    first, again, written = asyncio.run(main())
+    assert first == again and len(first["groups"]) == 1
+    assert file.stat().st_mtime_ns == written

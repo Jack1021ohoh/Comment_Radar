@@ -43,7 +43,7 @@ A failed agent costs its group the review, not the run. Every agent has the `gro
 
 - `server.py`: the tools. Anticipated failures raise `ToolError` so the client sees the message; any other exception reaches the client only as "Error executing tool <name>".
 - `resolve(url)` maps a link to a platform. A new platform needs a fetcher module like `youtube.py` that returns the same `{"video", "comments", "accounts"}` shape, and a branch in `resolve` and `fetch_thread`.
-- `store.py`: threads in memory plus `data/cache/`. YouTube data older than 30 days is deleted, not served (developer policy).
+- `store.py`: threads in memory plus `CACHE_DIR` (`data/cache/` locally; on Cloud Run a Cloud Storage bucket that deletes each file 30 days after its last write). YouTube data older than 30 days is deleted, not served (developer policy), so rewrite a cached file only when its content changes: a write restarts the bucket's 30 days.
 - Names never leave the server: tools return masked ids (`signals.mask`).
 - Never print to stdout in the server: it is the MCP channel. Log to stderr.
 - `--http` serves stateless HTTP, so radar-mcp can restart under the app: keep state in `store`, never in the MCP session.

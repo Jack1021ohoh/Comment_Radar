@@ -135,17 +135,19 @@ Two Cloud Run services from one image (the `Dockerfile`), in project `ieor-4570-
 | Runs | `uv run app.py` (the image's default) | `uv run --no-dev python -m radar_mcp.server --http` (stateless HTTP at `/mcp`) |
 | Who can reach it | Columbia accounts only: IAP on the service, `roles/iap.httpsResourceAccessor` for `domain:columbia.edu` (the university blocks public services) | Only the app's service account: Cloud Run IAM, `roles/run.invoker` |
 | Size | 1 GiB, 1 vCPU | 4 GiB, 8 vCPU, second-generation environment (the sentiment model runs on CPU) |
-| Env | `VERTEXAI_PROJECT`, `VERTEX_LOCATION=global`, `RADAR_MCP_URL=https://<radar-mcp URL>/mcp` | `YOUTUBE_API_KEY` from Secret Manager (`youtube-api-key`); `OMP_NUM_THREADS` and `MKL_NUM_THREADS` = the vCPU count (the image already sets `HOST` and `PORT`) |
-| Service account | `radar-app`: Vertex AI User; Cloud Run Invoker on `radar-mcp` | `radar-mcp`: Secret Manager Secret Accessor on the key |
+| Env | `VERTEXAI_PROJECT`, `VERTEX_LOCATION=global`, `RADAR_MCP_URL=https://<radar-mcp URL>/mcp` | `YOUTUBE_API_KEY` from Secret Manager (`youtube-api-key`); `CACHE_DIR=/cache`, the cache bucket mounted there; `OMP_NUM_THREADS` and `MKL_NUM_THREADS` = the vCPU count (the image already sets `HOST` and `PORT`) |
+| Service account | `radar-app`: Vertex AI User; Cloud Run Invoker on `radar-mcp` | `radar-mcp`: Secret Manager Secret Accessor on the key; Storage Object User on the cache bucket |
 
 Both: request timeout 900 s, at most 1 instance. Reports live in the app's memory and threads in radar-mcp's:
 
 - **For grading, minimum instances 1** on both, so the grader videos stay instant and follow-up questions work. Then analyze the grader videos once.
-- **Otherwise, minimum instances 0**, to save credits: nothing is billed while idle, but the first visit after a quiet spell takes about a minute to start, and every video is a fresh run.
+- **Otherwise, minimum instances 0**, to save credits: nothing is billed while idle, but the first visit after a quiet spell takes about a minute to start, and the app's reports are gone. A video analyzed before still reuses radar-mcp's cache (below): about 30 s and 45k tokens instead of 2.5 minutes and 150k.
 
 ```bash
 for s in comment-radar radar-mcp; do gcloud run services update $s --region us-central1 --min-instances 1; done   # 0 to scale down
 ```
+
+**Cache bucket.** radar-mcp keeps each fetched thread, with its sentiment labels, stances and groups, in the private bucket `ieor-4570-509700-radar-cache` (a Cloud Storage volume at `/cache`), so a restart doesn't fetch, label or watch again, and follow-up questions keep working. The files hold commenters' channel ids and names, so only radar-mcp's account can read them. YouTube's developer policies allow keeping API data for 30 days: `store.py` refuses and deletes an older thread, and the bucket deletes every file 30 days after its last write. radar-mcp rewrites a file only when its content changes, so a repeat analysis doesn't extend that.
 
 **Continuous deployment.** The Cloud Build trigger `deploy-main` runs [cloudbuild.yaml](cloudbuild.yaml) on every push to `main`: it builds the image once (about 6 minutes), then updates radar-mcp and then the app to it. Only the image changes; each service keeps its settings. Pushes that change only docs, tests or evals are skipped. The trigger runs as `radar-deploy`, which may push to the `comment-radar` image repository, update the two services (Cloud Run Developer on each) and act as `radar-app` and `radar-mcp`. The GitHub connection is `github` (Cloud Build, 2nd gen, `us-central1`), through the Google Cloud Build app on Jack1021ohoh.
 
@@ -153,11 +155,16 @@ for s in comment-radar radar-mcp; do gcloud run services update $s --region us-c
 
 ```bash
 P=ieor-4570-509700; R=us-central1; IMAGE=$R-docker.pkg.dev/$P/comment-radar/radar:<commit>
+gcloud storage buckets create gs://$P-radar-cache --location $R --uniform-bucket-level-access --public-access-prevention
+gcloud storage buckets update gs://$P-radar-cache --lifecycle-file=lifecycle.json   # {"rule":[{"action":{"type":"Delete"},"condition":{"age":30}}]}
+gcloud storage buckets add-iam-policy-binding gs://$P-radar-cache \
+  --member serviceAccount:radar-mcp@$P.iam.gserviceaccount.com --role roles/storage.objectUser
 gcloud builds submit . --tag $IMAGE --region $R --machine-type e2-highcpu-8 --timeout 1800s
 gcloud run deploy radar-mcp --image $IMAGE --region $R --service-account radar-mcp@$P.iam.gserviceaccount.com \
   --command uv --args=run,--no-dev,python,-m,radar_mcp.server,--http --no-allow-unauthenticated \
   --cpu 8 --memory 4Gi --execution-environment gen2 --timeout 900 --min-instances 1 --max-instances 1 --cpu-boost \
-  --set-secrets YOUTUBE_API_KEY=youtube-api-key:latest --set-env-vars OMP_NUM_THREADS=8,MKL_NUM_THREADS=8
+  --set-secrets YOUTUBE_API_KEY=youtube-api-key:latest --set-env-vars OMP_NUM_THREADS=8,MKL_NUM_THREADS=8,CACHE_DIR=/cache \
+  --add-volume name=cache,type=cloud-storage,bucket=$P-radar-cache --add-volume-mount volume=cache,mount-path=/cache
 gcloud run services add-iam-policy-binding radar-mcp --region $R \
   --member serviceAccount:radar-app@$P.iam.gserviceaccount.com --role roles/run.invoker
 gcloud run deploy comment-radar --image $IMAGE --region $R --service-account radar-app@$P.iam.gserviceaccount.com \
