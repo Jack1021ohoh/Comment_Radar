@@ -58,9 +58,9 @@ A failed agent costs its group the review, not the run. Every agent has the `gro
 
 - **Event stream:** events passed to `emit` in `pipeline.py` (`step`, `preview`, `finding`, `defense`, `done`, `error`) are handled by `handle()` in `static/app.js`. `done` and `error` end the stream in `app.py`. A `preview` (stage `fetched`, then `grouped`) carries the same `PAGE_KEYS` as `done`, so `render()` draws it, and sections not ready yet show what they wait for.
 - **Plot:** `report_data`'s `accounts` (age at first comment, group) feed `renderPlot` in `static/app.js`.
-- **Report shape:** the `done` report in `pipeline.py` and `report_data` in `server.py` are drawn by `render*` in `static/app.js`. `Finding`/`Defense` fields are shown there too.
-- **Statuses and patterns:** group `status` values in `pipeline.py` and `pattern` values in `signals.py` / `schemas.Pattern` have labels in `RULINGS` / `PATTERNS` in `static/app.js`; `schemas.Purpose` in `PURPOSES`.
-- **Stances:** labels are a side id (`S1`..) or `signals.OTHER_STANCES`; `save_stances` drops anything else. The page names them with `stanceName` / `OTHER_STANCES` in `static/app.js`. `brief` and `stance` in the report are drawn by `renderSides`.
+- **Report shape:** the `done` report in `pipeline.py` and `report_data` in `server.py` are drawn by `render*` in `static/app.js`. `Finding`/`Defense` fields are shown there too. Top comments use each comment's `likes`, `creator` (`_comment_view`) and `thread`. `renderGlance` (At a glance) restates numbers from the other sections in plain sentences: when a section's logic changes, check its sentence there too.
+- **Statuses and patterns:** group `status` values in `pipeline.py` and `pattern` values in `signals.py` / `schemas.Pattern` have labels in `RULINGS` / `PATTERNS` in `static/app.js`, and plain phrases for At a glance in `PLAIN`; `schemas.Purpose` in `PURPOSES`. `HELD` (`kept`, `downgraded`) is what the page calls a group that held up.
+- **Stances:** labels are a side id (`S1`..) or `signals.OTHER_STANCES`; `save_stances` drops anything else. The page names them with `stanceName` / `OTHER_STANCES` in `static/app.js`. `brief` and `stance` in the report are drawn by `renderSides` and `renderSplit` (each row's `overall` share, from `signals.stance_comparison`).
 - **Agent tools:** `AGENT_TOOLS` in `pipeline.py` lists what agents may call; the prompts in `prompts.py` name those tools.
 - **Env vars and import order:** `pipeline.py` reads env vars at import, so `app.py` calls `load_dotenv` first.
 
