@@ -55,14 +55,28 @@ def video_id_from_url(url: str) -> str | None:
     return candidate if candidate and VIDEO_ID.match(candidate) else None
 
 
-async def _get(client: httpx.AsyncClient, endpoint: str, **params) -> dict:
-    r = await client.get(f"{API}/{endpoint}", params={**params, "key": api_key()})
-    if r.status_code == 200:
-        return r.json()
+# YouTube sometimes fails a request it would answer a moment later (400 processingFailure, 5xx). One such
+# failure among the 30-odd requests of a fetch used to end the whole analysis.
+TRANSIENT = {"processingFailure", "backendError", "internalError"}
+RETRY_DELAYS = (1.0, 3.0)  # seconds before the second and third tries
+
+
+def _reason(r: httpx.Response) -> str:
     try:
-        reason = r.json()["error"]["errors"][0]["reason"]
+        return r.json()["error"]["errors"][0]["reason"]
     except (ValueError, KeyError, IndexError, TypeError):
-        reason = ""
+        return ""
+
+
+async def _get(client: httpx.AsyncClient, endpoint: str, **params) -> dict:
+    for delay in (*RETRY_DELAYS, None):
+        r = await client.get(f"{API}/{endpoint}", params={**params, "key": api_key()})
+        if r.status_code == 200:
+            return r.json()
+        reason = _reason(r)
+        if delay is None or not (reason in TRANSIENT or r.status_code >= 500):
+            break
+        await asyncio.sleep(delay)
     messages = {
         "commentsDisabled": "Comments are turned off for this video.",
         "quotaExceeded": "The YouTube API quota is used up for today. It resets at midnight Pacific time.",
@@ -70,7 +84,9 @@ async def _get(client: httpx.AsyncClient, endpoint: str, **params) -> dict:
         "keyInvalid": "The YouTube API key is not valid.",
         "forbidden": "YouTube refused the request.",
     }
-    raise YouTubeError(messages.get(reason, f"YouTube API error {r.status_code} {reason}".strip()))
+    if reason in TRANSIENT or r.status_code >= 500:
+        raise YouTubeError(f"YouTube failed to answer ({endpoint}: {r.status_code} {reason}) three times. Try again in a minute.")
+    raise YouTubeError(messages.get(reason, f"YouTube API error {r.status_code} {reason} ({endpoint})".replace("  ", " ")))
 
 
 def _comment(item: dict, thread_id: str, parent_id: str | None) -> dict:
