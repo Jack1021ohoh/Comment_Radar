@@ -247,9 +247,9 @@ async def find_groups(thread_id: str) -> dict:
     result = await asyncio.to_thread(signals.find_groups, thread["video"], thread["comments"], thread["accounts"],
                                      thread.get("sentiment") or {}, thread.get("stances") or {},
                                      (thread.get("brief") or {}).get("sides") or [])
-    # Rewrite the cached file only when the groups changed. On a Cloud Storage cache a write resets the file's
-    # age, and the bucket deletes files 30 days after their last write (YouTube's limit, README: Deploy): a
-    # repeat analysis of a cached video gives the same result, so the file keeps its first-analysis age.
+    # Rewrite the cached file only when the groups changed: a repeat analysis of a cached video gives the same
+    # result, and a cache that deletes files by their last write (as a Cloud Storage bucket with an age rule
+    # does) would otherwise keep YouTube data past its 30 days.
     if _as_json(result) != _as_json(thread.get("analysis")):
         store.update(thread_id, analysis=result)
     return {

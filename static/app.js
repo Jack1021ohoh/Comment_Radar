@@ -49,6 +49,7 @@ const stanceName = (r, key) => (r.brief?.sides || []).find((s) => s.id === key)?
 const duration = (min) => (min == null ? "" : min < 10 ? `${Math.max(0.1, min).toFixed(1)} minutes` : min < 90 ? `${Math.round(min)} minutes` : `${Math.round(min / 60)} hours`);
 
 let source = null, timer = null, began = 0;
+let live = false;  // the server runs every analysis in full (ALWAYS_LIVE): no saved copies to choose
 let report = null, view = null, filter = "all", shown = PAGE, chat = [];  // report: the finished one; view: what the page shows, maybe a preview
 
 // ------------------------------------------------------------------ theme
@@ -457,7 +458,7 @@ function renderSides(r) {
     const b = r.brief, st = r.stance;
     if (!b) {
         $("sides-takeaway").textContent = "This report has no reading of the video, so the sides check didn't run.";
-        $("sides").innerHTML = `<div class="empty-card">Scan again with “Fetch the comments again” ticked to watch the video and compare sides.</div>`;
+        $("sides").innerHTML = `<div class="empty-card">${live ? "Scan again to retry watching the video." : "Scan again with “Fetch the comments again” ticked to watch the video and compare sides."}</div>`;
         return;
     }
     const src = b.source === "video"
@@ -824,6 +825,12 @@ $("more").addEventListener("click", () => { shown += PAGE; renderComments(); });
     }, { rootMargin: "-40% 0px -55% 0px" });
     Object.keys(links).forEach((id) => seen.observe($(id)));
 })();
+
+// ------------------------------------------------------------------ server settings
+fetch("/api/settings").then((res) => res.json()).then((s) => {
+    live = !!s.always_live;
+    document.querySelector("label.fresh").classList.toggle("hidden", live);
+}).catch(() => {});
 
 // ------------------------------------------------------------------ a link like /?url=<video> opens that video's report
 (function autostart() {

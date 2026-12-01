@@ -72,7 +72,7 @@ def test_report_marks_the_channels_own_comments(monkeypatch, tmp_path):
 
 
 def test_repeat_analysis_leaves_the_cache_file_alone(monkeypatch, tmp_path):
-    """The bucket deletes a file 30 days after its last write, so a repeat analysis must not rewrite it."""
+    """A cache that deletes files 30 days after their last write must not see a repeat analysis rewrite one."""
     from radar_mcp import server
 
     t = cached_thread(tmp_path)

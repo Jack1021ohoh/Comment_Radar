@@ -8,13 +8,13 @@ It also works as a plain summary of a comment section for anyone: how commenters
 
 ## Try it
 
-> TODO: fill in once the demo videos are chosen and cached.
+> TODO: fill in once the demo videos are chosen.
 
 1. **A comment section with a promotion ring.** Paste `TODO`. You should see: "Coordinated activity found", a group of young accounts praising one "advisor" in a reply thread within minutes, and the group's comments far more positive than everyone else's.
 2. **An ordinary livestream.** Paste `TODO`. Comments arrive in a burst, but no group holds up: the Defense points to the livestream, and the verdict is "No clear coordination found".
 3. **TODO third task.**
 
-A first run takes about 2.5 minutes on the live app and 100k to 160k Gemini tokens (most of it watching the video); the page fills in as each step finishes. A video analyzed before comes back instantly while the app keeps running, so the videos above are analyzed once after each deploy.
+A first run takes about 2.5 minutes on the live app and 100k to 160k Gemini tokens (most of it watching the video); the page fills in as each step finishes. Every analysis on the live app runs in full, a repeat of the same link included: it fetches the comments again, watches the video and runs every agent, so what you see is the system running, never a saved result.
 
 ## How it works
 
@@ -55,7 +55,7 @@ The report reads top to bottom, plain answers first and the evidence under them:
 The statistics behind each section (tests, thresholds, how a share is estimated) fold away under **How we measured this**.
 
 - **Results as they're ready.** The pipeline sends the page a `preview` after the comments are fetched (top comments and the comment list appear) and again after the groups are found (sides, tone, timing, the plot). The verdict and the reviewed groups come last. Sections still waiting say what they wait for.
-- **Sharing.** The address bar becomes a link to the report (`/?url=<video link>`); it opens for Columbia accounts only. **Save as PDF** prints the report with a print layout: light colours, the date the comments were fetched, the method notes open, and without the comment list, the chat or the controls. A PDF can go to anyone.
+- **Sharing.** The address bar becomes a link that analyzes that video (`/?url=<video link>`); it opens for Columbia accounts only, and on the live app it runs a fresh analysis. **Save as PDF** prints the report with a print layout: light colours, the date the comments were fetched, the method notes open, and without the comment list, the chat or the controls. A PDF can go to anyone.
 
 ## How much of a section it reads
 
@@ -151,19 +151,19 @@ Two Cloud Run services from one image (the `Dockerfile`), in project `ieor-4570-
 | Runs | `uv run app.py` (the image's default) | `uv run --no-dev python -m radar_mcp.server --http` (stateless HTTP at `/mcp`) |
 | Who can reach it | Columbia accounts only: IAP on the service, `roles/iap.httpsResourceAccessor` for `domain:columbia.edu` (the university blocks public services) | Only the app's service account: Cloud Run IAM, `roles/run.invoker` |
 | Size | 1 GiB, 1 vCPU | 4 GiB, 8 vCPU, second-generation environment (the sentiment model runs on CPU) |
-| Env | `VERTEXAI_PROJECT`, `VERTEX_LOCATION=global`, `RADAR_MCP_URL=https://<radar-mcp URL>/mcp` | `YOUTUBE_API_KEY` from Secret Manager (`youtube-api-key`); `CACHE_DIR=/cache`, the cache bucket mounted there; `OMP_NUM_THREADS` and `MKL_NUM_THREADS` = the vCPU count (the image already sets `HOST` and `PORT`) |
-| Service account | `radar-app`: Vertex AI User; Cloud Run Invoker on `radar-mcp` | `radar-mcp`: Secret Manager Secret Accessor on the key; Storage Object User on the cache bucket |
+| Env | `VERTEXAI_PROJECT`, `VERTEX_LOCATION=global`, `RADAR_MCP_URL=https://<radar-mcp URL>/mcp`, `ALWAYS_LIVE=1` | `YOUTUBE_API_KEY` from Secret Manager (`youtube-api-key`); `OMP_NUM_THREADS` and `MKL_NUM_THREADS` = the vCPU count (the image already sets `HOST` and `PORT`) |
+| Service account | `radar-app`: Vertex AI User; Cloud Run Invoker on `radar-mcp` | `radar-mcp`: Secret Manager Secret Accessor on the key |
 
 Both: request timeout 900 s, at most 1 instance. Reports live in the app's memory and threads in radar-mcp's:
 
-- **For grading, minimum instances 1** on both, so the grader videos stay instant and follow-up questions work. Then analyze the grader videos once.
-- **Otherwise, minimum instances 0**, to save credits: nothing is billed while idle, but the first visit after a quiet spell takes about a minute to start, and the app's reports are gone. A video analyzed before still reuses radar-mcp's cache (below): about 30 s and 45k tokens instead of 2.5 minutes and 150k.
+- **For grading, minimum instances 1** on both, so a grader doesn't wait about a minute for the services to start, and follow-up questions work.
+- **Otherwise, minimum instances 0**, to save credits: nothing is billed while idle, but the first visit after a quiet spell takes about a minute to start.
 
 ```bash
 for s in comment-radar radar-mcp; do gcloud run services update $s --region us-central1 --min-instances 1; done   # 0 to scale down
 ```
 
-**Cache bucket.** radar-mcp keeps each fetched thread, with its sentiment labels, stances and groups, in the private bucket `ieor-4570-509700-radar-cache` (a Cloud Storage volume at `/cache`), so a restart doesn't fetch, label or watch again, and follow-up questions keep working. The files hold commenters' channel ids and names, so only radar-mcp's account can read them. YouTube's developer policies allow keeping API data for 30 days: `store.py` refuses and deletes an older thread, and the bucket deletes every file 30 days after its last write. radar-mcp rewrites a file only when its content changes, so a repeat analysis doesn't extend that.
+**No saved results on Cloud Run.** `ALWAYS_LIVE=1` makes the app run every analysis in full: it never serves a finished report again, and radar-mcp fetches the comments again instead of reusing a thread. Graders should see the system run, not a copy of an earlier run. radar-mcp has no `CACHE_DIR` there, so it writes nothing to disk; a report and its thread stay in memory only so follow-up questions can use them, until the services restart. Each run costs the full 2.5 minutes and 100k to 160k Gemini tokens. Locally `ALWAYS_LIVE` is off and threads are kept in `data/cache/` (30 days, YouTube's limit), so testing doesn't spend credits again; tick "Fetch the comments again" for a fresh run. (Until 2026-11-30 radar-mcp kept threads in a Cloud Storage bucket; it was deleted.)
 
 **Deploying a change.** Both services run one image, built from the `Dockerfile` (Python, the libraries, the sentiment model and the code). [cloudbuild.yaml](cloudbuild.yaml) builds it (about 6 minutes), pushes it to the `comment-radar` image repository, then points radar-mcp and then the app at it; each service keeps its other settings. Run it either way:
 
@@ -177,7 +177,7 @@ for s in comment-radar radar-mcp; do gcloud run services update $s --region us-c
     --substitutions=SHORT_SHA=$(git rev-parse --short HEAD)
   ```
 
-A change to code (`*.py`, `static/`, `Dockerfile`, dependencies) needs a build. A change to a Cloud Run setting (CPU, memory, instances, env vars, the bucket) doesn't: `gcloud run services update <service> --region us-central1 ...` applies it in about a minute. Every build adds a 4 GB image: delete the ones no service uses (`gcloud artifacts docker images list us-central1-docker.pkg.dev/$P/comment-radar --include-tags`).
+A change to code (`*.py`, `static/`, `Dockerfile`, dependencies) needs a build. A change to a Cloud Run setting (CPU, memory, instances, env vars) doesn't: `gcloud run services update <service> --region us-central1 ...` applies it in about a minute. Every build adds a 4 GB image: delete the ones no service uses (`gcloud artifacts docker images list us-central1-docker.pkg.dev/$P/comment-radar --include-tags`).
 
 **Continuous deployment.** The Cloud Build trigger `deploy-main` runs [cloudbuild.yaml](cloudbuild.yaml) on every push to `main`: it builds the image once (about 6 minutes), then updates radar-mcp and then the app to it. Only the image changes; each service keeps its settings. Pushes that change only docs, tests or evals are skipped. The trigger runs as `radar-deploy`, which may push to the `comment-radar` image repository, update the two services (Cloud Run Developer on each) and act as `radar-app` and `radar-mcp`. The GitHub connection is `github` (Cloud Build, 2nd gen, `us-central1`), through the Google Cloud Build app on Jack1021ohoh.
 
@@ -185,21 +185,16 @@ A change to code (`*.py`, `static/`, `Dockerfile`, dependencies) needs a build. 
 
 ```bash
 P=<project-id>; N=<project-number>; R=us-central1; IMAGE=$R-docker.pkg.dev/$P/comment-radar/radar:<commit>
-gcloud storage buckets create gs://$P-radar-cache --location $R --uniform-bucket-level-access --public-access-prevention
-gcloud storage buckets update gs://$P-radar-cache --lifecycle-file=lifecycle.json   # {"rule":[{"action":{"type":"Delete"},"condition":{"age":30}}]}
-gcloud storage buckets add-iam-policy-binding gs://$P-radar-cache \
-  --member serviceAccount:radar-mcp@$P.iam.gserviceaccount.com --role roles/storage.objectUser
 gcloud builds submit . --tag $IMAGE --region $R --machine-type e2-highcpu-8 --timeout 1800s
 gcloud run deploy radar-mcp --image $IMAGE --region $R --service-account radar-mcp@$P.iam.gserviceaccount.com \
   --command uv --args=run,--no-dev,python,-m,radar_mcp.server,--http --no-allow-unauthenticated \
   --cpu 8 --memory 4Gi --execution-environment gen2 --timeout 900 --min-instances 1 --max-instances 1 --cpu-boost \
-  --set-secrets YOUTUBE_API_KEY=youtube-api-key:latest --set-env-vars OMP_NUM_THREADS=8,MKL_NUM_THREADS=8,CACHE_DIR=/cache \
-  --add-volume name=cache,type=cloud-storage,bucket=$P-radar-cache --add-volume-mount volume=cache,mount-path=/cache
+  --set-secrets YOUTUBE_API_KEY=youtube-api-key:latest --set-env-vars OMP_NUM_THREADS=8,MKL_NUM_THREADS=8
 gcloud run services add-iam-policy-binding radar-mcp --region $R \
   --member serviceAccount:radar-app@$P.iam.gserviceaccount.com --role roles/run.invoker
 gcloud run deploy comment-radar --image $IMAGE --region $R --service-account radar-app@$P.iam.gserviceaccount.com \
   --no-allow-unauthenticated --iap --cpu 1 --memory 1Gi --timeout 900 --min-instances 1 --max-instances 1 --cpu-boost \
-  --set-env-vars VERTEXAI_PROJECT=$P,VERTEX_LOCATION=global,RADAR_MCP_URL=https://radar-mcp-$N.$R.run.app/mcp
+  --set-env-vars VERTEXAI_PROJECT=$P,VERTEX_LOCATION=global,ALWAYS_LIVE=1,RADAR_MCP_URL=https://radar-mcp-$N.$R.run.app/mcp
 gcloud run services add-iam-policy-binding comment-radar --region $R \
   --member serviceAccount:service-$N@gcp-sa-iap.iam.gserviceaccount.com --role roles/run.invoker
 gcloud iap web add-iam-policy-binding --resource-type cloud-run --service comment-radar --region $R \
