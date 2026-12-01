@@ -2,7 +2,7 @@
 
 Paste a YouTube video link. Comment Radar **watches the video**, reads every comment and the commenters' public profiles, and checks whether **new, fake-looking accounts steer the discussion**: whether they push one side of the story far more than established commenters do, or act together (copy-paste campaigns, promotion reply chains, bursts of brand-new accounts). An Investigator agent and a Defense agent argue each case before it reports. Every comment also gets a sentiment label from a machine-learning model, so you can see whether the groups sound different from everyone else.
 
-It reports groups with evidence, never single people: accounts appear only as masked ids.
+It also works as a plain summary of a comment section for anyone: how commenters split on the video's subject, what the most-liked comments are and who wrote them, and the overall tone. It reports groups with evidence, never single people: accounts appear only as masked ids.
 
 **Live app:** https://comment-radar-356172035728.us-central1.run.app (sign in with a Columbia account; see [Deploy](#deploy) for why).
 
@@ -14,7 +14,7 @@ It reports groups with evidence, never single people: accounts appear only as ma
 2. **An ordinary livestream.** Paste `TODO`. Comments arrive in a burst, but no group holds up: the Defense points to the livestream, and the verdict is "No clear coordination found".
 3. **TODO third task.**
 
-A first run takes about 2.5 minutes on the live app and 100k to 160k Gemini tokens (most of it watching the video). A video analyzed before comes back instantly while the app keeps running, so the videos above are analyzed once after each deploy.
+A first run takes about 2.5 minutes on the live app and 100k to 160k Gemini tokens (most of it watching the video); the page fills in as each step finishes. A video analyzed before comes back instantly while the app keeps running, so the videos above are analyzed once after each deploy.
 
 ## How it works
 
@@ -41,6 +41,22 @@ link ─► radar-mcp: fetch comments + profiles ─┬─► sentiment model �
 
 On Cloud Run this is two services: the app (the page, the order of steps, every Gemini call) and radar-mcp (YouTube, the data, the sentiment model, the statistics). They talk only over MCP. See [Deploy](#deploy).
 
+## What the page shows
+
+The report reads top to bottom, plain answers first and the evidence under them:
+
+- **At a glance**: three or four plain sentences (any groups, how commenters split, the tone, whether groups wrote or reply under the top comments). Code writes them from the report's numbers, not a model, so they always match the sections below.
+- **1. Verdict**: whether accounts acted together, and the Reporter's headline.
+- **2. Top comments**: the 5 most-liked viewer comments, each with its account's age and a warning when a group that held up wrote it or replies under it. The channel's own comments are shown apart: its most-liked one (often the pinned one; the YouTube API doesn't say which is pinned) and a count of its replies.
+- **3. Sides**: what the video says; how all commenters split between its sides, with the most-liked comments for each (never from a group that held up); and whether new accounts take a side far more often than established ones.
+- **4–7. Groups, Accounts, Tone, Timing**: the evidence for each group, every account as a dot, sentiment, and when comments arrived.
+- **8. Ask**: follow-up questions.
+
+The statistics behind each section (tests, thresholds, how a share is estimated) fold away under **How we measured this**.
+
+- **Results as they're ready.** The pipeline sends the page a `preview` after the comments are fetched (top comments and the comment list appear) and again after the groups are found (sides, tone, timing, the plot). The verdict and the reviewed groups come last. Sections still waiting say what they wait for.
+- **Sharing.** The address bar becomes a link to the report (`/?url=<video link>`); it opens for Columbia accounts only. **Save as PDF** prints the report with a print layout: light colours, the date the comments were fetched, the method notes open, and without the comment list, the chat or the controls. A PDF can go to anyone.
+
 ## How much of a section it reads
 
 The unit is the **reply thread**, not the comment. Rings that bait viewers live in the replies: under one video in our tests, 20 new accounts promoted two "trading coaches" in 21 comments across two reply threads. Our first version read only the replies YouTube sends along with each thread (up to 5) and saw 6 of those 21 comments. Reading threads whole is what makes rings like this visible.
@@ -51,7 +67,7 @@ The unit is the **reply thread**, not the comment. Rings that bait viewers live 
 
 When a thread is busy, young accounts appear in it by chance. The radar tests each stretch of replies between two young accounts: if young accounts are, say, 4% of the section, 5 young accounts in 6 consecutive replies has a chance of about 1 in 1.7 million, while 2 in 20 happens 19% of the time. Because many stretches are tested, a link needs p < 0.001.
 
-Stances are sampled, not read in full: every new account is labelled, but established accounts are a random sample of 600 comments, so their share of a side is within about ±4 points (95%). The page draws that interval. The unit is the account (each counts once, with the side most of its comments take), so one prolific commenter can't tip a side.
+Stances are sampled, not read in full: every new account is labelled, but established accounts are a random sample of 600 comments, so their share of a side is within about ±4 points (95%). The page draws that interval. The overall split ("about 29% say …") weights the two kinds by how many of each commented, since a plain count of labelled accounts would over-count new accounts. The unit is the account (each counts once, with the side most of its comments take), so one prolific commenter can't tip a side.
 
 ## Sentiment eval
 

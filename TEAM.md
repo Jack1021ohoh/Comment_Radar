@@ -2,7 +2,7 @@
 
 Status on 2026-11-29: the base works end to end on YouTube (fetch, sentiment, watching the video, stances,
 groups, Investigator and Defense, report, follow-up questions), and it is deployed on Cloud Run as two services:
-https://comment-radar-356172035728.us-central1.run.app (Columbia accounts only). 50 tests pass. What's missing
+https://comment-radar-356172035728.us-central1.run.app (Columbia accounts only). 55 tests pass. What's missing
 is below, by owner. Deadline: repo URL on Courseworks by **Wed 12/9, 11:59pm**; presentation on 12/10.
 
 ## 1. Run it on your machine
@@ -13,7 +13,7 @@ uv sync                                  # Python 3.11; first run downloads torc
 cp .env.example .env                     # then fill in the values below
 gcloud auth application-default login    # Gemini runs on Vertex AI with your Google login, no API key
 uv run app.py                            # http://localhost:8000
-uv run --group dev pytest                # 50 tests, free: they never call Gemini or YouTube
+uv run --group dev pytest                # 55 tests, free: they never call Gemini or YouTube
 ```
 
 `.env` needs:
@@ -38,14 +38,18 @@ radar-mcp's cache bucket (no new fetch, sentiment or video watching), so it take
 
 | Section | Question it answers |
 |---|---|
+| At a glance | The whole report in 3 or 4 plain sentences, written by code from the numbers below. |
 | 1 Verdict | Are fake-looking accounts steering or gaming this comment section? |
-| 2 The video and its sides | What the video says (Gemini watched the first 10 minutes), and which side new accounts take against established ones. A red "Pushed by new accounts" tag means a side passed the statistical test. |
-| 3 Groups | Each group of accounts acting together: the Investigator's evidence, the Defense's innocent reading, and the ruling. |
-| 4 How they stand out | Every account is a dot. Closer to the centre = newer account; clockwise = order of first comment. A cluster of coloured dots near the centre = new accounts that showed up together. |
-| 5 Tone | Sentiment of group comments vs everyone else (ML model). |
-| 6 Timing | Comments over time, with group posts marked. |
-| 7 Ask | Follow-up questions in any language; an agent searches the comments before answering. |
+| 2 Top comments | The 5 most-liked viewer comments: how old each account is, and whether a group wrote it or replies under it. The channel's own comments are shown apart. |
+| 3 The video and its sides | What the video says (Gemini watched the first 10 minutes), how all commenters split between its sides with example comments, and which side new accounts take against established ones. A red "Pushed by new accounts" tag means a side passed the statistical test. |
+| 4 Groups | Each group of accounts acting together: the Investigator's evidence, the Defense's innocent reading, and the ruling. |
+| 5 How they stand out | Every account is a dot. Closer to the centre = newer account; clockwise = order of first comment. A cluster of coloured dots near the centre = new accounts that showed up together. |
+| 6 Tone | Sentiment of group comments vs everyone else (ML model). |
+| 7 Timing | Comments over time, with group posts marked. |
+| 8 Ask | Follow-up questions in any language; an agent searches the comments before answering. |
 | All comments | Every comment with its tone, side and group; filter to check evidence. |
+
+Sections fill in while the analysis runs; the statistics behind each fold away under "How we measured this". **Save as PDF** (next to the video title) prints the report without the comment list or chat.
 
 Videos tested so far (good grader-task candidates once re-run on the deployed app):
 
