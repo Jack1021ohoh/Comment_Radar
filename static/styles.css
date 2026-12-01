@@ -218,6 +218,10 @@ th { color: var(--ink-3); font-weight: 600; font-size: 13px; }
 /* 4. Tone */
 #sentiment, #timeline, #sides { margin-left: 52px; }
 
+.save { margin-left: auto; flex: none; align-self: center; border: 1px solid var(--ink); background: none; color: var(--ink); border-radius: 999px; padding: 7px 16px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.save:hover { background: var(--ink); color: var(--paper); }
+.print-only { display: none; }
+
 /* At a glance */
 .glance { background: var(--card); border: 2px solid var(--ink); border-radius: var(--radius); padding: 22px 26px; margin: 0 0 40px; max-width: 812px; }
 .glance h2 { font-size: 22px; margin: 0 0 12px; letter-spacing: -.01em; }
@@ -370,4 +374,26 @@ footer { max-width: 1040px; margin: 0 auto; padding: 24px 24px 48px; font-size: 
 }
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* Save as PDF: the report alone, in light colours, without breaking a card across pages. */
+@media print {
+    :root:root:root {
+        color-scheme: light;
+        --paper: #fff; --card: #fff; --soft: #eeeae1; --ink: #18170f; --ink-2: #48463d; --ink-3: #66625a; --rule: #d8d1c1;
+        --red: #c0231a; --red-soft: #fbe6e3; --hi: #f8e46c; --clear: #2e7d45; --clear-soft: #e3f1e6; --amber: #9a5b08; --amber-soft: #fbefd9;
+    }
+    @page { margin: 14mm 12mm; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; animation: none !important; box-shadow: none !important; }
+    body { background: #fff; font-size: 13px; }
+    .masthead, .hero, #status, #error, #s-ask, #s-comments, footer, .save, .top-comment .open, .plot-info, .linkish { display: none !important; }
+    main { padding: 0; max-width: none; }
+    .print-only { display: block; }
+    .print-head { flex-basis: 100%; order: -1; margin: 0 0 6px; font-size: 12px; color: var(--ink-3); }
+    .video { flex-wrap: wrap; padding-top: 0; }
+    .video a { text-decoration: none; }
+    .step { padding-top: 20px; }
+    .step > header, .step > summary, .sub, h2, h3, h4 { break-after: avoid; }
+    .glance, .verdict-card, .numbers, .top-comment, .voice, .side, .group, .brief, .bar-row, .plot-grid, details.method, .takeaway { break-inside: avoid; }
+    details.method summary { list-style: none; color: var(--ink-2); font-weight: 600; }
 }

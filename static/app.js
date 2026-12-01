@@ -237,8 +237,21 @@ function renderVideo(r) {
     $("video").innerHTML = `<img src="https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/mqdefault.jpg" alt="" loading="lazy" />
         <div><b><a href="${esc(v.url)}" target="_blank" rel="noopener">${esc(v.title)}</a></b>
         <span>${esc(v.channel_title)} · ${done}${r.cached ? " · saved result" : ""}</span>
-        <span class="coverage">${esc(coverageText(r))}</span></div>`;
+        <span class="coverage">${esc(coverageText(r))}</span></div>
+        ${r.type === "done" ? `<button type="button" class="save" id="btn-save" title="Opens the print dialog: choose Save as PDF as the destination">Save as PDF</button>` : ""}
+        <p class="print-only print-head">Comment Radar report · comments fetched ${esc(when(r.thread?.fetched_at, { year: "numeric", month: "short", day: "numeric" }))}
+            · saved ${esc(new Date().toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" }))} · ${esc(location.origin)}</p>`;
 }
+
+// Save as PDF: the browser's print dialog, with the print layout in styles.css (light colours, no form, chat or
+// comment list). The "How we measured this" notes open for the printout and close again after.
+$("video").addEventListener("click", (ev) => { if (ev.target.closest("#btn-save")) window.print(); });
+let closedNotes = [];
+addEventListener("beforeprint", () => {
+    closedNotes = [...document.querySelectorAll("details.method:not([open])")];
+    closedNotes.forEach((d) => (d.open = true));
+});
+addEventListener("afterprint", () => closedNotes.forEach((d) => (d.open = false)));
 
 // How much of the comment section the report covers. Reply threads are read whole, newest first.
 function coverageText(r) {
