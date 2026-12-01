@@ -282,9 +282,10 @@ function renderTop(r) {
         }
         return `<div class="top-comment">
             <div class="likes"><b>${c.likes.toLocaleString()}</b><span>${c.likes === 1 ? "like" : "likes"}</span></div>
-            <div><p class="c-text">${esc(clip(c.text.trim(), 400))}</p>
-                <div class="tags">${tags.join("")}${below.length ? `<span class="tag">${below.length} ${below.length === 1 ? "reply" : "replies"}</span>` : ""}
-                    <a class="open" href="${esc(r.video.url)}&lc=${encodeURIComponent(c.id)}" target="_blank" rel="noopener">Open on YouTube</a></div></div>
+            <div><a class="open" href="${esc(r.video.url)}&lc=${encodeURIComponent(c.id)}" target="_blank" rel="noopener"
+                    title="Open this comment on YouTube" aria-label="Open this comment on YouTube">↗</a>
+                <p class="c-text">${esc(clip(c.text.trim(), 400))}</p>
+                <div class="tags">${tags.join("")}${below.length ? `<span class="tag">${below.length} ${below.length === 1 ? "reply" : "replies"}</span>` : ""}</div></div>
         </div>`;
     });
     const parts = [];
