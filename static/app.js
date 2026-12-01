@@ -447,7 +447,8 @@ function examplesOf(r, test, k = 3) {
 const KIND_NAMES = { question: "Questions", request: "Requests", complaint: "Complaints about the video", praise: "Praise", joke: "Jokes" };
 const KIND_SHOWN = ["question", "request", "complaint"];  // the kinds worth reading examples of
 function renderKinds(r) {
-    const rows = (r.kinds?.rows || []).filter((x) => KIND_NAMES[x.kind] && x.share > 0).sort((a, z) => z.share - a.share);
+    // A kind that rounds to 0% is a handful of comments, maybe mislabelled: leave it out rather than show "about 0%".
+    const rows = (r.kinds?.rows || []).filter((x) => KIND_NAMES[x.kind] && Math.round(x.share * 100) >= 1).sort((a, z) => z.share - a.share);
     if (!rows.length) return "";
     const voices = KIND_SHOWN.map((k) => rows.find((x) => x.kind === k)).filter(Boolean).map((x) => {
         const quotes = examplesOf(r, (c) => c.kind === x.kind);
