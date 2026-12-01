@@ -57,6 +57,20 @@ def test_tools_over_stdio(monkeypatch, tmp_path):
     check(t, asyncio.run(main()))
 
 
+def test_report_marks_the_channels_own_comments(monkeypatch, tmp_path):
+    """The page tags the video's channel ("From the channel") among the top comments."""
+    from radar_mcp import server
+
+    t = synthetic.thread(synthetic.organic_thread())
+    t["comments"][0]["author_id"] = t["video"]["channel_id"]
+    (tmp_path / "youtube_abcdefghijk.json").write_text(json.dumps(t), encoding="utf-8")
+    monkeypatch.setenv("CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(server.store, "_threads", {})  # this thread shares the video id the other tests use
+    thread_id = asyncio.run(server.fetch_thread(URL))["thread_id"]
+    creator = {c["id"] for c in server.report_data(thread_id)["comments"] if c["creator"]}
+    assert creator == {t["comments"][0]["id"]}
+
+
 def test_repeat_analysis_leaves_the_cache_file_alone(monkeypatch, tmp_path):
     """The bucket deletes a file 30 days after its last write, so a repeat analysis must not rewrite it."""
     from radar_mcp import server

@@ -19,12 +19,13 @@
         </a>
         <nav class="stepnav hidden" id="stepnav" aria-label="Report sections">
             <a href="#s-verdict"><i>1</i>Verdict</a>
-            <a href="#s-sides"><i>2</i>Sides</a>
-            <a href="#s-groups"><i>3</i>Groups</a>
-            <a href="#s-scope"><i>4</i>Accounts</a>
-            <a href="#s-tone"><i>5</i>Tone</a>
-            <a href="#s-timing"><i>6</i>Timing</a>
-            <a href="#s-ask"><i>7</i>Ask</a>
+            <a href="#s-top"><i>2</i>Top</a>
+            <a href="#s-sides"><i>3</i>Sides</a>
+            <a href="#s-groups"><i>4</i>Groups</a>
+            <a href="#s-scope"><i>5</i>Accounts</a>
+            <a href="#s-tone"><i>6</i>Tone</a>
+            <a href="#s-timing"><i>7</i>Timing</a>
+            <a href="#s-ask"><i>8</i>Ask</a>
         </nav>
         <button class="theme" id="btn-theme" type="button" title="Switch light or dark" aria-label="Switch light or dark">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8" /><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" /></svg>
@@ -96,20 +97,26 @@
                 <div id="verdict"></div>
             </section>
 
+            <section class="step" id="s-top">
+                <header><i>2</i><div><h2>Top comments</h2><p>The comments people see first: who wrote them, and who replies underneath.</p></div></header>
+                <p class="takeaway" id="top-takeaway"></p>
+                <div id="top"></div>
+            </section>
+
             <section class="step" id="s-sides">
-                <header><i>2</i><div><h2>The video and its sides</h2><p>What the video says, how commenters split, and which side new accounts take compared with established commenters.</p></div></header>
+                <header><i>3</i><div><h2>The video and its sides</h2><p>What the video says, how commenters split, and which side new accounts take compared with established commenters.</p></div></header>
                 <p class="takeaway" id="sides-takeaway"></p>
                 <div id="sides"></div>
             </section>
 
             <section class="step" id="s-groups">
-                <header><i>3</i><div><h2>The groups</h2><p>Which accounts acted together, and why we think so.</p></div></header>
+                <header><i>4</i><div><h2>The groups</h2><p>Which accounts acted together, and why we think so.</p></div></header>
                 <p class="takeaway" id="groups-takeaway"></p>
                 <div id="groups"></div>
             </section>
 
             <section class="step" id="s-scope">
-                <header><i>4</i><div><h2>How they stand out</h2><p>Every account as a dot. Closer to the centre = a newer account. Clockwise = the order they commented in.</p></div></header>
+                <header><i>5</i><div><h2>How they stand out</h2><p>Every account as a dot. Closer to the centre = a newer account. Clockwise = the order they commented in.</p></div></header>
                 <p class="takeaway" id="scope-takeaway"></p>
                 <div class="plot-grid">
                     <div id="plot" class="plot"></div>
@@ -121,19 +128,19 @@
             </section>
 
             <section class="step" id="s-tone">
-                <header><i>5</i><div><h2>Tone</h2><p>Do the groups sound different from everyone else? A machine-learning model reads each comment.</p></div></header>
+                <header><i>6</i><div><h2>Tone</h2><p>Do the groups sound different from everyone else? A machine-learning model reads each comment.</p></div></header>
                 <p class="takeaway" id="tone-takeaway"></p>
                 <div id="sentiment"></div>
             </section>
 
             <section class="step" id="s-timing">
-                <header><i>6</i><div><h2>Timing</h2><p>When did the comments arrive, and when did the groups post?</p></div></header>
+                <header><i>7</i><div><h2>Timing</h2><p>When did the comments arrive, and when did the groups post?</p></div></header>
                 <p class="takeaway" id="timing-takeaway"></p>
                 <div id="timeline"></div>
             </section>
 
             <section class="step" id="s-ask">
-                <header><i>7</i><div><h2>Ask a follow-up</h2><p>Ask anything about this comment section. The analyst searches the comments before it answers.</p></div></header>
+                <header><i>8</i><div><h2>Ask a follow-up</h2><p>Ask anything about this comment section. The analyst searches the comments before it answers.</p></div></header>
                 <div class="suggest" id="suggest"></div>
                 <div class="chat" id="chat"></div>
                 <form class="ask" id="ask-form">

@@ -218,6 +218,19 @@ th { color: var(--ink-3); font-weight: 600; font-size: 13px; }
 /* 4. Tone */
 #sentiment, #timeline, #sides { margin-left: 52px; }
 
+/* 2. Top comments */
+#top { margin-left: 52px; }
+.top-list { max-width: 760px; }
+.top-comment { display: grid; grid-template-columns: 64px 1fr; gap: 16px; padding: 14px 0; border-top: 1px solid var(--rule); }
+.top-comment .likes { text-align: right; line-height: 1.2; }
+.top-comment .likes b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+.top-comment .likes span { font-size: 12px; color: var(--ink-3); }
+.top-comment .tags { align-items: center; }
+.top-comment .open { font-size: 13px; color: var(--ink-3); margin-left: auto; }
+.tag.ok { background: var(--clear-soft); color: var(--clear); }
+.tag.warn { background: var(--amber-soft); color: var(--amber); }
+.tag.alarm { background: var(--red-soft); color: var(--red); }
+
 /* 2. The video and its sides */
 .brief { background: var(--card); border: 1px solid var(--rule); border-radius: var(--radius); padding: 20px 24px; margin-bottom: 24px; max-width: 760px; }
 .brief p { margin: 0 0 10px; font-size: 16px; line-height: 1.55; }
@@ -318,7 +331,7 @@ footer { max-width: 1040px; margin: 0 auto; padding: 24px 24px 48px; font-size: 
     .how { grid-template-columns: 1fr; gap: 12px; }
     .stepnav { justify-content: flex-start; }
     .wordmark span { display: none; }
-    .takeaway, .verdict-card, .numbers, #groups, .plot-grid, #sentiment, #timeline, #sides, .empty-card,
+    .takeaway, .verdict-card, .numbers, #top, #groups, .plot-grid, #sentiment, #timeline, #sides, .empty-card,
     #s-ask .suggest, #s-ask .chat, #s-ask .ask, .all-comments .filters, .all-comments #comments, .all-comments .more { margin-left: 0; }
     .verdict-card { grid-template-columns: 1fr; gap: 18px; padding: 20px; }
     .stamp { justify-self: start; }

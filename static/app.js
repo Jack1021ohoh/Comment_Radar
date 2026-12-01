@@ -27,7 +27,7 @@ const SIGNAL_NAMES = {
 };
 const OTHER_STANCES = { off_topic: "Off topic", promotion: "Promotion", neutral: "No side" };
 const UNTESTED = {
-    promotion: "Ads for a person, coin or service. Not tested as a side: promotion rings are checked in section 3, Groups.",
+    promotion: "Ads for a person, coin or service. Not tested as a side: promotion rings are checked in section 4, Groups.",
     neutral: "Questions, jokes, plain facts. Not a side, so not tested.",
 };
 const SENTIMENTS = ["negative", "neutral", "positive"];
@@ -204,6 +204,7 @@ function render(r) {
     $("s-comments").open = false;
     renderVideo(r);
     renderVerdict(r);
+    renderTop(r);
     renderSides(r);
     renderGroups(r);
     renderPlot(r);
@@ -250,7 +251,56 @@ function renderVerdict(r) {
         </div>`;
 }
 
-// 2. The video and its sides
+// 2. Top comments: the most-liked top-level comments, who wrote them, and whether a group replies underneath.
+const TOP = 5;
+function renderTop(r) {
+    const young = r.settings?.young_days ?? 180;
+    const account = Object.fromEntries(r.accounts.map((a) => [a.account, a]));
+    const held = new Set(r.groups.filter((g) => HELD.includes(g.status)).map((g) => g.id));
+    const replies = {};
+    r.comments.filter((c) => c.is_reply).forEach((c) => (replies[c.thread] ||= []).push(c));
+    const top = r.comments.filter((c) => !c.is_reply).sort((a, z) => z.likes - a.likes).slice(0, TOP);
+    if (!top.length) {
+        $("top-takeaway").textContent = "There are no comments to show.";
+        $("top").innerHTML = "";
+        return;
+    }
+    let byGroup = 0, underGroup = 0, byYoung = 0;
+    const items = top.map((c) => {
+        const tags = [], age = account[c.account]?.age_days;
+        const below = replies[c.thread] || [];
+        const groupReplies = below.filter((x) => held.has(x.group));
+        if (c.creator) tags.push(`<span class="tag">From the video's channel</span>`);
+        else if (age == null) tags.push(`<span class="tag">Account age unknown</span>`);
+        else if (age <= young) { byYoung++; tags.push(`<span class="tag warn">Account ${esc(ageText(age))} old</span>`); }
+        else tags.push(`<span class="tag ok">Account ${esc(ageText(age))} old</span>`);
+        if (held.has(c.group)) { byGroup++; tags.push(`<span class="tag group" style="--gc:${gcolor(c.group)}">Written by group ${esc(c.group)}</span>`); }
+        if (groupReplies.length) {
+            underGroup++;
+            const ids = [...new Set(groupReplies.map((x) => x.group))].join(", ");
+            tags.push(`<span class="tag alarm">⚠ ${groupReplies.length} ${groupReplies.length === 1 ? "reply" : "replies"} from group ${esc(ids)}</span>`);
+        }
+        return `<div class="top-comment">
+            <div class="likes"><b>${c.likes.toLocaleString()}</b><span>${c.likes === 1 ? "like" : "likes"}</span></div>
+            <div><p class="c-text">${esc(clip(c.text.trim(), 400))}</p>
+                <div class="tags">${tags.join("")}${below.length ? `<span class="tag">${below.length} ${below.length === 1 ? "reply" : "replies"}</span>` : ""}
+                    <a class="open" href="${esc(r.video.url)}&lc=${encodeURIComponent(c.id)}" target="_blank" rel="noopener">Open on YouTube</a></div></div>
+        </div>`;
+    });
+    const parts = [];
+    if (byGroup) parts.push(`${byGroup} ${byGroup === 1 ? "was" : "were"} written by a group that held up`);
+    if (underGroup) parts.push(`${underGroup} ${underGroup === 1 ? "has" : "have"} replies from one`);
+    const n = top.length;
+    $("top-takeaway").innerHTML = (parts.length
+        ? `Of the ${n} most-liked comments, <mark>${parts.join(" and ")}</mark>.`
+        : `None of the ${n} most-liked comments comes from a group, or has one replying underneath.`)
+        + (byYoung ? ` ${byYoung} ${byYoung === 1 ? "comes" : "come"} from an account under ${young} days old, which on its own means little: people join YouTube every day.` : "");
+    const partial = r.coverage && r.coverage.all_threads === false;
+    $("top").innerHTML = `<div class="top-list">${items.join("")}</div>
+        <p class="subtle">The most-liked comments we read${partial ? ", from the newest threads only, so older popular comments can be missing" : ""}. YouTube's own “Top comments” order also weighs replies and recency, so it can differ.</p>`;
+}
+
+// 3. The video and its sides
 function sidePair(cls, label, x) {
     const [lo, hi] = x.ci || [x.share, x.share];
     return `<div class="pair ${cls}"><span>${esc(label)}</span>
@@ -339,7 +389,7 @@ function renderSides(r) {
     $("sides").innerHTML = html;
 }
 
-// 3. Groups
+// 4. Groups
 function renderGroups(r) {
     const held = r.groups.filter((g) => HELD.includes(g.status) || g.status === "unreviewed");
     const others = r.groups.filter((g) => !held.includes(g));
@@ -393,7 +443,7 @@ $("groups").addEventListener("click", (ev) => {
     if (b) showComments(b.dataset.group);
 });
 
-// 3. Accounts plot: radius = account age when it commented (log scale), angle = when it commented.
+// 5. Accounts plot: radius = account age when it commented (log scale), angle = when it commented.
 const MAX_AGE = 365 * 15, R = 200;
 const radiusOf = (age) => (age == null ? R + 14 : Math.max(6, (R * Math.log10(1 + Math.max(0, age))) / Math.log10(1 + MAX_AGE)));
 function jitter(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return ((h % 1000) / 1000) * 0.018; }
@@ -474,7 +524,7 @@ function renderPlot(r) {
 
 $("plot-info").addEventListener("click", (ev) => { const b = ev.target.closest("[data-acct]"); if (b) showComments(`acct:${b.dataset.acct}`); });
 
-// 4. Tone
+// 6. Tone
 function toneBar(label, dist) {
     const parts = SENTIMENTS.map((s) => {
         const w = Math.round((dist[s] || 0) * 100);
@@ -499,7 +549,7 @@ function renderTone(r) {
         <p class="subtle">Model: ${esc(r.sentiment_model)}. It can misread sarcasm and non-English comments.</p>`;
 }
 
-// 5. Timing
+// 7. Timing
 function renderTiming(r) {
     const bins = r.timeline.bins || [], size = r.timeline.bin_minutes;
     if (!bins.length) { $("timing-takeaway").textContent = "No timestamps."; $("timeline").innerHTML = ""; return; }
@@ -534,7 +584,7 @@ function renderTiming(r) {
         <div class="key"><span><i style="background:var(--ink);opacity:.2"></i>All comments per ${unit}</span>${r.groups.filter((x) => HELD.includes(x.status)).map((x) => `<span><i style="background:${gcolor(x.id)}"></i>${esc(x.id)}</span>`).join("")}</div>`;
 }
 
-// 6. Ask a follow-up
+// 8. Ask a follow-up
 function suggestions(r) {
     const g = r.groups.find((x) => HELD.includes(x.status));
     if (g) return [`What does ${g.id} want readers to believe?`, `When were ${g.id}'s accounts created?`, "What do established commenters mostly say?"];

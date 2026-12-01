@@ -99,6 +99,7 @@ def _comment_view(c: dict, thread: dict) -> dict:
         "account": signals.mask(c["author_id"]) if c.get("author_id") else None,
         "published_at": c.get("published_at"),
         "is_reply": bool(c.get("parent_id")),
+        "creator": bool(c.get("author_id")) and c.get("author_id") == thread["video"].get("channel_id"),
         "thread": c["thread_id"],
         "likes": c.get("like_count", 0),
         "sentiment": (thread.get("sentiment") or {}).get(c["id"]),
