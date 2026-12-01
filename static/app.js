@@ -221,6 +221,7 @@ function render(r) {
         ["s-ask", !draft, renderAsk, "You can ask once the analysis is done."],
     ];
     renderVideo(r);
+    renderGlance(r);
     for (const [id, ready, draw, wait] of sections) {
         $(id).classList.toggle("waiting", !ready);
         $(id).dataset.wait = ready ? "" : wait;
@@ -247,6 +248,57 @@ function coverageText(r) {
     const replies = c.replies >= c.replies_expected ? "every reply" : `${n(c.replies)} of ${n(c.replies_expected)} replies`;
     if (c.all_threads) return `Read the whole section: ${n(read)} comments in ${n(c.threads)} threads, ${replies}.`;
     return `Read the newest ${n(c.threads)} threads in full (${n(read)} of ${n(onYT)} comments, ${replies}). Older threads were not read.`;
+}
+
+// At a glance: the report in a few plain sentences, written by code from the same numbers the sections show.
+const PLAIN = {
+    steering: "pushing one side of the debate", opinion_steering: "pushing one side of the debate",
+    promotion_reply_chain: "promoting someone in chains of replies", copy_paste_campaign: "posting near-identical comments",
+    copy_paste: "posting near-identical comments", reply_chain: "piling into the same reply threads",
+    coordinated_burst: "posting together in one burst", new_account_cluster: "new accounts created around the same time",
+};
+function renderGlance(r) {
+    const draft = r.type === "preview", n = r.comments.length, lines = [];
+    if (draft) {
+        lines.push(["wait", `Read ${n.toLocaleString()} comments from ${r.accounts.length.toLocaleString()} accounts. Checking whether any of them act together…`]);
+    } else {
+        const held = r.groups.filter((g) => HELD.includes(g.status));
+        if (held.length) {
+            const wrote = held.reduce((k, g) => k + g.n_comments, 0) / Math.max(1, n);
+            lines.push(["alarm", `${held.length === 1 ? "One group" : `${held.length} groups`} of accounts ${r.verdict.level === "coordinated" ? "acted" : "may have acted"} together: `
+                + held.map((g) => `${g.n_accounts} accounts ${PLAIN[g.finding?.pattern || g.pattern] || "acting together"}`).join("; ")
+                + `. ${held.length === 1 ? "It" : "They"} wrote ${pct(wrote)} of the comments.`]);
+        } else if (r.groups.length) {
+            lines.push(["ok", `Most of these ${n.toLocaleString()} comments look like ordinary viewers. ${r.groups.length === 1 ? "One possible group" : `${r.groups.length} possible groups`} looked suspicious at first, but none held up.`]);
+        } else {
+            lines.push(["ok", `These ${n.toLocaleString()} comments look like ordinary viewers: no accounts acted together.`]);
+        }
+    }
+    const sides = (r.stance?.rows || []).filter((x) => isSide(r, x.stance) && x.overall?.share > 0).sort((a, z) => z.overall.share - a.overall.share);
+    if (sides.length) {
+        const pushed = (r.stance.rows || []).filter((x) => x.pushed);
+        lines.push(["info", `Commenters are split: about ${sides.slice(0, 2).map((x) => `${pct(x.overall.share)} say “${esc(x.label)}”`).join(" and ")}${sides.length > 2 ? ", and smaller shares other things" : ""}.`
+            + (pushed.length ? ` New accounts push ${pushed.map((x) => `“${esc(x.label)}”`).join(" and ")} far more than established commenters do.` : "")]);
+    }
+    const tone = r.sentiment?.all;
+    if (tone?.n) {
+        const [top, share] = SENTIMENTS.map((x) => [x, tone[x] || 0]).sort((a, z) => z[1] - a[1])[0];
+        lines.push(["info", share >= 0.5 ? `The tone is mostly ${top} (${pct(share)} of comments).`
+            : `The tone is mixed: ${SENTIMENTS.map((x) => `${pct(tone[x])} ${x}`).join(", ")}.`]);
+    }
+    if (!draft) {
+        const t = topStats(r);
+        if (t.items.length) {
+            const parts = [];
+            if (t.byGroup) parts.push(`${t.byGroup} ${t.byGroup === 1 ? "was" : "were"} written by a group that held up`);
+            if (t.underGroup) parts.push(`${t.underGroup} ${t.underGroup === 1 ? "has" : "have"} replies from one`);
+            lines.push(parts.length ? ["alarm", `Of the ${t.items.length} most-liked comments, ${parts.join(" and ")}.`]
+                : ["ok", "No group wrote the most-liked comments or replies underneath them."]);
+        }
+    }
+    $("glance").innerHTML = `<h2>At a glance</h2>
+        <ul>${lines.map(([kind, text]) => `<li class="${kind}">${text}</li>`).join("")}</ul>
+        <p class="subtle">${draft ? "Still analyzing: more appears here as each step finishes." : "The evidence for each point is in the sections below."}</p>`;
 }
 
 // 1. Verdict
@@ -292,30 +344,38 @@ function renderChannel(r, replies) {
             ${own.length > 1 ? `<button type="button" class="linkish" data-f="channel">Show them all</button>` : ""}</p>`;
 }
 
-function renderTop(r) {
+// The most-liked viewer comments and what is known about each: its account's age, and groups that held up
+// among its writer or its replies. Used by section 2 and by "At a glance".
+function topStats(r) {
     const young = r.settings?.young_days ?? 180;
     const account = Object.fromEntries(r.accounts.map((a) => [a.account, a]));
     const held = new Set(r.groups.filter((g) => HELD.includes(g.status)).map((g) => g.id));
     const replies = {};
     r.comments.filter((c) => c.is_reply).forEach((c) => (replies[c.thread] ||= []).push(c));
+    const items = r.comments.filter((c) => !c.is_reply && !c.creator).sort((a, z) => z.likes - a.likes).slice(0, TOP).map((c) => {
+        const below = replies[c.thread] || [];
+        return { c, below, age: account[c.account]?.age_days, byGroup: held.has(c.group), groupReplies: below.filter((x) => held.has(x.group)) };
+    });
+    return { young, replies, items, byGroup: items.filter((x) => x.byGroup).length,
+             underGroup: items.filter((x) => x.groupReplies.length).length,
+             byYoung: items.filter((x) => x.age != null && x.age <= young).length };
+}
+
+function renderTop(r) {
+    const { young, replies, items, byGroup, underGroup, byYoung } = topStats(r);
     const channel = renderChannel(r, replies);
-    const top = r.comments.filter((c) => !c.is_reply && !c.creator).sort((a, z) => z.likes - a.likes).slice(0, TOP);
-    if (!top.length) {
+    if (!items.length) {
         $("top-takeaway").textContent = "There are no viewer comments to show.";
         $("top").innerHTML = channel;
         return;
     }
-    let byGroup = 0, underGroup = 0, byYoung = 0;
-    const items = top.map((c) => {
-        const tags = [], age = account[c.account]?.age_days;
-        const below = replies[c.thread] || [];
-        const groupReplies = below.filter((x) => held.has(x.group));
+    const cards = items.map(({ c, below, age, groupReplies }) => {
+        const tags = [];
         if (age == null) tags.push(`<span class="tag">Account age unknown</span>`);
-        else if (age <= young) { byYoung++; tags.push(`<span class="tag warn">Account ${esc(ageText(age))} old</span>`); }
+        else if (age <= young) tags.push(`<span class="tag warn">Account ${esc(ageText(age))} old</span>`);
         else tags.push(`<span class="tag ok">Account ${esc(ageText(age))} old</span>`);
-        if (held.has(c.group)) { byGroup++; tags.push(`<span class="tag group" style="--gc:${gcolor(c.group)}">Written by group ${esc(c.group)}</span>`); }
+        if (c.group && HELD.includes(r.groups.find((g) => g.id === c.group)?.status)) tags.push(`<span class="tag group" style="--gc:${gcolor(c.group)}">Written by group ${esc(c.group)}</span>`);
         if (groupReplies.length) {
-            underGroup++;
             const ids = [...new Set(groupReplies.map((x) => x.group))].join(", ");
             tags.push(`<span class="tag alarm">⚠ ${groupReplies.length} ${groupReplies.length === 1 ? "reply" : "replies"} from group ${esc(ids)}</span>`);
         }
@@ -324,14 +384,14 @@ function renderTop(r) {
     const parts = [];
     if (byGroup) parts.push(`${byGroup} ${byGroup === 1 ? "was" : "were"} written by a group that held up`);
     if (underGroup) parts.push(`${underGroup} ${underGroup === 1 ? "has" : "have"} replies from one`);
-    const n = top.length;
+    const n = items.length;
     $("top-takeaway").innerHTML = (r.type === "preview" ? `The ${n} most-liked viewer comments. Whether groups wrote them or reply underneath comes when the groups are checked.`
         : parts.length ? `Of the ${n} most-liked viewer comments, <mark>${parts.join(" and ")}</mark>.`
         : `None of the ${n} most-liked viewer comments comes from a group, or has one replying underneath.`)
         + (byYoung ? ` ${byYoung} ${byYoung === 1 ? "comes" : "come"} from an account under ${young} days old, which on its own means little: people join YouTube every day.` : "");
     const partial = r.coverage && r.coverage.all_threads === false;
-    $("top").innerHTML = `${channel}${channel ? `<h4 class="sub">Most-liked viewer comments</h4>` : ""}<div class="top-list">${items.join("")}</div>
-        <p class="subtle">The most-liked comments we read${partial ? ", from the newest threads only, so older popular comments can be missing" : ""}. YouTube's own “Top comments” order also weighs replies and recency, so it can differ.</p>`;
+    $("top").innerHTML = `${channel}${channel ? `<h4 class="sub">Most-liked viewer comments</h4>` : ""}<div class="top-list">${cards.join("")}</div>
+        ${method(`These are the most-liked comments we read${partial ? ", from the newest threads only, so older popular comments can be missing" : ""}. YouTube's own “Top comments” order also weighs replies and recency, so it can differ. An account counts as new when it was under ${young} days old at its first comment here.`)}`;
 }
 
 // 3. The video and its sides
@@ -350,6 +410,7 @@ const splitColor = (r, key) => {
     const i = (r.brief?.sides || []).findIndex((s) => s.id === key);
     return i >= 0 ? SIDE_COLORS[i % SIDE_COLORS.length] : OTHER_COLORS[key] || "var(--soft)";
 };
+const method = (html) => `<details class="method"><summary>How we measured this</summary><p>${html}</p></details>`;
 const clip = (s, n) => (s.length > n ? s.slice(0, n).replace(/\s+\S*$/, "") + "…" : s);
 
 // What a side sounds like: its most-liked comments, top-level first (a reply like "exactly" means little alone),
@@ -376,7 +437,7 @@ function renderSplit(r, split) {
         <div class="split-bar">${split.map((x) => `<span style="width:${(x.overall.share * 100).toFixed(1)}%;background:${splitColor(r, x.stance)}" title="${esc(stanceName(r, x.stance))}: about ${pct(x.overall.share)}"></span>`).join("")}</div>
         ${others.length ? `<div class="key">${others.map((x) => `<span><i style="background:${splitColor(r, x.stance)}"></i>${esc(stanceName(r, x.stance))}: about ${pct(x.overall.share)}</span>`).join("")}</div>` : ""}
         <div class="voices">${voices}</div>
-        <p class="subtle">Estimated from the ${(st.new_accounts + st.established_accounts).toLocaleString()} commenters whose comments were labelled (every new account and a random sample of the rest), weighted by how many of each kind commented${st.commenters ? ` (${st.commenters.toLocaleString()} in all)` : ""}. Each account counts once. Example comments are the most liked for each side, leaving out groups that held up.</p>`;
+        ${method(`Gemini labelled the comments of ${(st.new_accounts + st.established_accounts).toLocaleString()} commenters: every new account and a random sample of the rest. The shares are weighted by how many of each kind commented${st.commenters ? ` (${st.commenters.toLocaleString()} in all)` : ""}, and each account counts once. Example comments are the most liked for each side, leaving out groups that held up.`)}`;
 }
 
 function renderSides(r) {
@@ -419,7 +480,7 @@ function renderSides(r) {
         </div>`).join("")}</div>
         <div class="key"><span><i style="background:var(--red)"></i>New accounts: under ${st.young_days} days old, all ${st.new_accounts} labelled</span>
             <span><i style="background:var(--ink);opacity:.45"></i>Established accounts: a random ${st.established_accounts}</span><span>┝┥ 95% interval</span></div>
-        <p class="subtle">Each account counts once, with the side most of its comments take. A side is “pushed” when new accounts take it at least ${st.min_lift}× as often and Fisher's exact test gives p &lt; ${st.p_threshold} after correcting for the ${st.rows.filter((x) => x.tested).length} sides tested. Sides come from Gemini; it can misread sarcasm.</p>`;
+        ${method(`Each account counts once, with the side most of its comments take. A side is “pushed” when new accounts take it at least ${st.min_lift}× as often and Fisher's exact test gives p &lt; ${st.p_threshold} after correcting for the ${st.rows.filter((x) => x.tested).length} sides tested. Sides come from Gemini; it can misread sarcasm.`)}`;
     $("sides").innerHTML = html;
 }
 
@@ -581,7 +642,7 @@ function renderTone(r) {
     }
     $("sentiment").innerHTML = (s.grouped.n ? toneBar("Comments from the groups", s.grouped) + toneBar("Everyone else", s.organic) : toneBar("All comments", s.all)) +
         `<div class="key">${SENTIMENTS.map((x) => `<span><i style="background:var(--${x})"></i>${x}</span>`).join("")}</div>
-        <p class="subtle">Model: ${esc(r.sentiment_model)}. It can misread sarcasm and non-English comments.</p>`;
+        ${method(`A machine-learning model (${esc(r.sentiment_model)}) reads each comment as negative, neutral or positive. It can misread sarcasm and non-English comments.`)}`;
 }
 
 // 7. Timing

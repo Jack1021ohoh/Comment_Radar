@@ -218,6 +218,20 @@ th { color: var(--ink-3); font-weight: 600; font-size: 13px; }
 /* 4. Tone */
 #sentiment, #timeline, #sides { margin-left: 52px; }
 
+/* At a glance */
+.glance { background: var(--card); border: 2px solid var(--ink); border-radius: var(--radius); padding: 22px 26px; margin: 0 0 40px; max-width: 812px; }
+.glance h2 { font-size: 22px; margin: 0 0 12px; letter-spacing: -.01em; }
+.glance ul { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 10px; }
+.glance li { position: relative; padding-left: 24px; font-size: 17px; line-height: 1.5; }
+.glance li::before { content: ""; position: absolute; left: 2px; top: .5em; width: 10px; height: 10px; border-radius: 50%; background: var(--ink-3); }
+.glance li.alarm::before { background: var(--red); }
+.glance li.ok::before { background: var(--clear); }
+.glance li.wait::before { background: var(--amber); animation: pulse 1s ease-in-out infinite alternate; }
+.glance .subtle { margin: 0; }
+details.method { margin-top: 10px; max-width: 760px; }
+details.method summary { cursor: pointer; font-size: 14px; color: var(--ink-3); width: fit-content; }
+details.method p { color: var(--ink-3); font-size: 14px; margin: 6px 0 0; }
+
 /* A section still waiting for its part of the analysis (a preview) */
 .step.waiting > :not(header) { display: none; }
 .step.waiting::after { content: attr(data-wait); display: block; margin-left: 52px; padding: 14px 18px; max-width: 708px;
@@ -349,6 +363,8 @@ footer { max-width: 1040px; margin: 0 auto; padding: 24px 24px 48px; font-size: 
     .pair { grid-template-columns: 128px 1fr 44px; font-size: 12px; }
     .comment { grid-template-columns: 1fr; gap: 4px; }
     .step.waiting::after { margin-left: 0; }
+    .glance { padding: 18px; }
+    .glance li { font-size: 16px; }
     main { padding: 0 16px 48px; }
     .masthead { padding: 10px 16px; gap: 12px; }
 }
