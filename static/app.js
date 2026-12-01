@@ -259,6 +259,42 @@ function sidePair(cls, label, x) {
         <b>${pct(x.share)}</b></div>`;
 }
 
+const SIDE_COLORS = ["var(--g2)", "var(--g4)", "var(--g5)", "var(--g3)"];
+const OTHER_COLORS = { neutral: "var(--neutral)", off_topic: "var(--ink-3)", promotion: "var(--g6)" };
+const isSide = (r, key) => (r.brief?.sides || []).some((s) => s.id === key);
+const splitColor = (r, key) => {
+    const i = (r.brief?.sides || []).findIndex((s) => s.id === key);
+    return i >= 0 ? SIDE_COLORS[i % SIDE_COLORS.length] : OTHER_COLORS[key] || "var(--soft)";
+};
+const clip = (s, n) => (s.length > n ? s.slice(0, n).replace(/\s+\S*$/, "") + "…" : s);
+
+// What a side sounds like: its most-liked comments, top-level first (a reply like "exactly" means little alone),
+// never from a group that held up, and long enough to say something.
+function examplesOf(r, key, k = 3) {
+    const flagged = new Set(r.groups.filter((g) => HELD.includes(g.status)).map((g) => g.id));
+    const pool = r.comments.filter((c) => c.stance === key && !flagged.has(c.group));
+    const said = pool.filter((c) => c.text.trim().length >= 20);
+    return (said.length ? said : pool).slice().sort((a, z) => (a.is_reply - z.is_reply) || (z.likes - a.likes)).slice(0, k);
+}
+
+function renderSplit(r, split) {
+    const st = r.stance, sides = split.filter((x) => isSide(r, x.stance)), others = split.filter((x) => !isSide(r, x.stance));
+    const voices = sides.map((x) => {
+        const quotes = examplesOf(r, x.stance);
+        return `<div class="voice" style="--gc:${splitColor(r, x.stance)}">
+            <div class="voice-head"><b><i></i>${esc(x.label)}</b><span>about ${pct(x.overall.share)}</span></div>
+            <small>${esc((r.brief.sides || []).find((s) => s.id === x.stance)?.description || "")}</small>
+            ${quotes.length ? `<div class="quotes">${quotes.map((c) => `<blockquote>${esc(clip(c.text.trim(), 280))}
+                <cite>${plural(c.likes, "like")}${c.is_reply ? " · a reply" : ""}</cite></blockquote>`).join("")}</div>` : ""}
+        </div>`;
+    }).join("");
+    return `<h4 class="sub">How commenters split</h4>
+        <div class="split-bar">${split.map((x) => `<span style="width:${(x.overall.share * 100).toFixed(1)}%;background:${splitColor(r, x.stance)}" title="${esc(stanceName(r, x.stance))}: about ${pct(x.overall.share)}"></span>`).join("")}</div>
+        ${others.length ? `<div class="key">${others.map((x) => `<span><i style="background:${splitColor(r, x.stance)}"></i>${esc(stanceName(r, x.stance))}: about ${pct(x.overall.share)}</span>`).join("")}</div>` : ""}
+        <div class="voices">${voices}</div>
+        <p class="subtle">Estimated from the ${(st.new_accounts + st.established_accounts).toLocaleString()} commenters whose comments were labelled (every new account and a random sample of the rest), weighted by how many of each kind commented${st.commenters ? ` (${st.commenters.toLocaleString()} in all)` : ""}. Each account counts once. Example comments are the most liked for each side, leaving out groups that held up.</p>`;
+}
+
 function renderSides(r) {
     const b = r.brief, st = r.stance;
     if (!b) {
@@ -275,18 +311,24 @@ function renderSides(r) {
         $("sides").innerHTML = html;
         return;
     }
+    const split = st.rows.filter((x) => x.overall?.share > 0).sort((a, z) => z.overall.share - a.overall.share);
+    const sideRows = split.filter((x) => isSide(r, x.stance));
+    const overallText = sideRows.length
+        ? `Among all commenters, about ${sideRows.map((x) => `${pct(x.overall.share)} take “${esc(x.label)}”`).join(", ")}. `
+        : "";
     const pushed = st.rows.filter((x) => x.pushed);
     const top = st.rows.filter((x) => (b.sides || []).some((s) => s.id === x.stance)).sort((a, z) => z.established.share - a.established.share)[0];
     const gap = top ? Math.round((top.established.share - top.new.share) * 100) : 0;
     const topText = !top ? "" : Math.abs(gap) < 6
         ? ` The biggest side, “${esc(top.label)}”, is as common among both (${pct(top.new.share)} vs ${pct(top.established.share)}).`
         : ` The biggest side, “${esc(top.label)}”, comes ${gap > 0 ? "more from established commenters" : "more from new accounts"} (${pct(top.established.share)} vs ${pct(top.new.share)} of new accounts).`;
-    $("sides-takeaway").innerHTML = pushed.length
+    $("sides-takeaway").innerHTML = overallText + (pushed.length
         ? pushed.map((x) => `New accounts take “${esc(x.label)}” <mark>${x.lift ? `${x.lift}× as often` : "where established commenters don't"}</mark> as established commenters (${pct(x.new.share)} vs ${pct(x.established.share)}).`).join(" ")
         : st.new_accounts < 10 ? `Only ${plural(st.new_accounts, "new account")} commented: too few to compare sides.`
-        : `New accounts don't push any side.${topText}`;
+        : `New accounts don't push any side.${topText}`);
+    if (split.length) html += renderSplit(r, split);
     const rows = st.rows.filter((x) => x.new.accounts || x.established.accounts);
-    html += `<div class="sides">${rows.map((x) => `<div class="side ${x.tested ? "" : "quiet"}">
+    html += `<h4 class="sub">New accounts against established commenters</h4><div class="sides">${rows.map((x) => `<div class="side ${x.tested ? "" : "quiet"}">
             <div class="side-head"><div><b>${esc(stanceName(r, x.stance))}</b><small>${esc((b.sides || []).find((s) => s.id === x.stance)?.description || UNTESTED[x.stance] || "Comments that push a subject the video isn't about.")}</small></div>
                 ${x.pushed ? `<span class="pushed">Pushed by new accounts${x.lift ? ` · ${x.lift}×` : ""}</span>` : ""}</div>
             ${sidePair("new", `New: ${x.new.accounts} of ${x.new.of}`, x.new)}${sidePair("old", `Established: ${x.established.accounts} of ${x.established.of}`, x.established)}

@@ -161,10 +161,18 @@ def stance_comparison(comments: list[dict], accounts: dict[str, dict], stances: 
                       sides: list[dict]) -> dict:
     """Which side new accounts take, against established accounts. The unit is the account: each gets the
     stance most of its labelled comments take. New accounts are labelled in full; established accounts are a
-    random sample, so their shares carry a confidence interval."""
+    random sample, so their shares carry a confidence interval.
+
+    Each row's "overall" share estimates the split among every commenter: the new and the established shares,
+    weighted by how many commenters of each kind the thread has. A plain count of labelled accounts would
+    over-count new accounts, which are all labelled while established ones are sampled."""
     times = {c["id"]: parse_time(c.get("published_at")) for c in comments}
+    first_seen: dict[str, dt.datetime | None] = {}
     by_author: dict[str, list[dict]] = defaultdict(list)
     for c in comments:
+        a, t = c["author_id"], times[c["id"]]
+        if first_seen.get(a) is None or (t and t < first_seen[a]):
+            first_seen[a] = t
         if c["id"] in stances:
             by_author[c["author_id"]].append(c)
     stance_of, young = {}, {}
@@ -174,6 +182,10 @@ def stance_comparison(comments: list[dict], accounts: dict[str, dict], stances: 
         young[a] = is_young(accounts.get(a), first)
     new = [a for a in stance_of if young[a]]
     old = [a for a in stance_of if not young[a]]
+    # Every commenter, labelled or not: the weights of the overall split.
+    all_new = sum(is_young(accounts.get(a), t) for a, t in first_seen.items())
+    strata = [(n, group) for n, group in ((all_new, new), (len(first_seen) - all_new, old)) if group]
+    covered = sum(n for n, _ in strata)
     keys = [s["id"] for s in sides] + list(OTHER_STANCES)
     tested = [s["id"] for s in sides] + list(TESTED_OTHER)
     rows = []
@@ -183,6 +195,8 @@ def stance_comparison(comments: list[dict], accounts: dict[str, dict], stances: 
         row = {"stance": key, "label": next((s["label"] for s in sides if s["id"] == key), key.replace("_", " ")),
                "new": {"accounts": k1, "of": n1, "share": round(k1 / n1, 3) if n1 else 0.0, "ci": wilson(k1, n1)},
                "established": {"accounts": k0, "of": n0, "share": round(k0 / n0, 3) if n0 else 0.0, "ci": wilson(k0, n0)},
+               "overall": {"share": round(sum(n * sum(stance_of[a] == key for a in group) / len(group)
+                                               for n, group in strata) / covered, 3) if covered else 0.0},
                "tested": key in tested, "lift": None, "p_value": None, "pushed": False}
         if key in tested and n1 and n0:
             p1, p0 = k1 / n1, k0 / n0
@@ -193,6 +207,7 @@ def stance_comparison(comments: list[dict], accounts: dict[str, dict], stances: 
                                  and (p0 == 0 or p1 / p0 >= MIN_STANCE_LIFT))
         rows.append(row)
     return {"unit": "accounts", "new_accounts": len(new), "established_accounts": len(old), "rows": rows,
+            "commenters": len(first_seen),
             "pushed": [r["stance"] for r in rows if r["pushed"]], "young_days": YOUNG_DAYS,
             "p_threshold": STANCE_P_VALUE, "min_lift": MIN_STANCE_LIFT,
             "_pushers": {r["stance"]: [a for a in new if stance_of[a] == r["stance"]] for r in rows if r["pushed"]}}

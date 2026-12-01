@@ -114,6 +114,21 @@ def test_new_accounts_pushing_one_side_are_a_steering_group():
     assert steering[0]["features"]["stance_push"] == 1.0
 
 
+def test_overall_split_weights_the_sample_by_how_many_commenters_it_stands_for():
+    """All 15 new accounts are labelled but only 30 of 300 established ones: the 15 stand for 15 commenters,
+    the 30 for 300."""
+    t = synthetic.thread(synthetic.organic_thread(300), synthetic.steering_wave(15))
+    stances = {c["id"]: "S1" for c in t["comments"] if c["id"].startswith("wave")}
+    sampled = [c for c in t["comments"] if c["id"].startswith("org")][::10]
+    stances |= {c["id"]: "S2" if i % 2 else "neutral" for i, c in enumerate(sampled)}
+    stance = find_groups(t["video"], t["comments"], t["accounts"], {}, stances, SIDES)["stance"]
+    overall = {r["stance"]: r["overall"]["share"] for r in stance["rows"]}
+    assert stance["commenters"] == 315
+    assert overall["S1"] == round(15 / 315, 3)  # a plain count of labelled accounts would say 15 / 45
+    assert overall["S2"] == overall["neutral"] == round(150 / 315, 3)
+    assert overall["off_topic"] == overall["promotion"] == 0.0
+
+
 def test_new_accounts_sharing_the_crowd_view_are_not_steering():
     """Half of everyone says "corrupt", new accounts included: a popular view, not a push."""
     comments, accounts = synthetic.organic_thread(300)
