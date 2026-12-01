@@ -251,18 +251,42 @@ function renderVerdict(r) {
         </div>`;
 }
 
-// 2. Top comments: the most-liked top-level comments, who wrote them, and whether a group replies underneath.
+// 2. Top comments: the most-liked viewer comments, who wrote them, and whether a group replies underneath.
+// The channel's own comments are apart: its most-liked one (often the pinned one; the API doesn't say) and a count.
 const TOP = 5;
+function topItem(r, c, tags, below) {
+    return `<div class="top-comment">
+        <div class="likes"><b>${c.likes.toLocaleString()}</b><span>${c.likes === 1 ? "like" : "likes"}</span></div>
+        <div><a class="open" href="${esc(r.video.url)}&lc=${encodeURIComponent(c.id)}" target="_blank" rel="noopener"
+                title="Open this comment on YouTube" aria-label="Open this comment on YouTube">↗</a>
+            <p class="c-text">${esc(clip(c.text.trim(), 400))}</p>
+            <div class="tags">${tags.join("")}${below.length ? `<span class="tag">${below.length} ${below.length === 1 ? "reply" : "replies"}</span>` : ""}</div></div>
+    </div>`;
+}
+
+function renderChannel(r, replies) {
+    const own = r.comments.filter((c) => c.creator);
+    if (!own.length) return "";
+    const first = own.filter((c) => !c.is_reply).sort((a, z) => z.likes - a.likes)[0];
+    const answers = own.filter((c) => c.is_reply).length, posts = own.length - answers;
+    const counts = [posts && plural(posts, "comment"), answers && `${answers} ${answers === 1 ? "reply" : "replies"} to viewers`].filter(Boolean).join(" and ");
+    return `<h4 class="sub">From the video's channel</h4>
+        ${first ? `<div class="top-list channel">${topItem(r, first, [], replies[first.thread] || [])}</div>` : ""}
+        <p class="subtle">The channel wrote ${counts}${first && own.length > 1 ? "; this is its most-liked comment" : ""}.
+            ${own.length > 1 ? `<button type="button" class="linkish" data-f="channel">Show them all</button>` : ""}</p>`;
+}
+
 function renderTop(r) {
     const young = r.settings?.young_days ?? 180;
     const account = Object.fromEntries(r.accounts.map((a) => [a.account, a]));
     const held = new Set(r.groups.filter((g) => HELD.includes(g.status)).map((g) => g.id));
     const replies = {};
     r.comments.filter((c) => c.is_reply).forEach((c) => (replies[c.thread] ||= []).push(c));
-    const top = r.comments.filter((c) => !c.is_reply).sort((a, z) => z.likes - a.likes).slice(0, TOP);
+    const channel = renderChannel(r, replies);
+    const top = r.comments.filter((c) => !c.is_reply && !c.creator).sort((a, z) => z.likes - a.likes).slice(0, TOP);
     if (!top.length) {
-        $("top-takeaway").textContent = "There are no comments to show.";
-        $("top").innerHTML = "";
+        $("top-takeaway").textContent = "There are no viewer comments to show.";
+        $("top").innerHTML = channel;
         return;
     }
     let byGroup = 0, underGroup = 0, byYoung = 0;
@@ -270,8 +294,7 @@ function renderTop(r) {
         const tags = [], age = account[c.account]?.age_days;
         const below = replies[c.thread] || [];
         const groupReplies = below.filter((x) => held.has(x.group));
-        if (c.creator) tags.push(`<span class="tag">From the video's channel</span>`);
-        else if (age == null) tags.push(`<span class="tag">Account age unknown</span>`);
+        if (age == null) tags.push(`<span class="tag">Account age unknown</span>`);
         else if (age <= young) { byYoung++; tags.push(`<span class="tag warn">Account ${esc(ageText(age))} old</span>`); }
         else tags.push(`<span class="tag ok">Account ${esc(ageText(age))} old</span>`);
         if (held.has(c.group)) { byGroup++; tags.push(`<span class="tag group" style="--gc:${gcolor(c.group)}">Written by group ${esc(c.group)}</span>`); }
@@ -280,24 +303,18 @@ function renderTop(r) {
             const ids = [...new Set(groupReplies.map((x) => x.group))].join(", ");
             tags.push(`<span class="tag alarm">⚠ ${groupReplies.length} ${groupReplies.length === 1 ? "reply" : "replies"} from group ${esc(ids)}</span>`);
         }
-        return `<div class="top-comment">
-            <div class="likes"><b>${c.likes.toLocaleString()}</b><span>${c.likes === 1 ? "like" : "likes"}</span></div>
-            <div><a class="open" href="${esc(r.video.url)}&lc=${encodeURIComponent(c.id)}" target="_blank" rel="noopener"
-                    title="Open this comment on YouTube" aria-label="Open this comment on YouTube">↗</a>
-                <p class="c-text">${esc(clip(c.text.trim(), 400))}</p>
-                <div class="tags">${tags.join("")}${below.length ? `<span class="tag">${below.length} ${below.length === 1 ? "reply" : "replies"}</span>` : ""}</div></div>
-        </div>`;
+        return topItem(r, c, tags, below);
     });
     const parts = [];
     if (byGroup) parts.push(`${byGroup} ${byGroup === 1 ? "was" : "were"} written by a group that held up`);
     if (underGroup) parts.push(`${underGroup} ${underGroup === 1 ? "has" : "have"} replies from one`);
     const n = top.length;
     $("top-takeaway").innerHTML = (parts.length
-        ? `Of the ${n} most-liked comments, <mark>${parts.join(" and ")}</mark>.`
-        : `None of the ${n} most-liked comments comes from a group, or has one replying underneath.`)
+        ? `Of the ${n} most-liked viewer comments, <mark>${parts.join(" and ")}</mark>.`
+        : `None of the ${n} most-liked viewer comments comes from a group, or has one replying underneath.`)
         + (byYoung ? ` ${byYoung} ${byYoung === 1 ? "comes" : "come"} from an account under ${young} days old, which on its own means little: people join YouTube every day.` : "");
     const partial = r.coverage && r.coverage.all_threads === false;
-    $("top").innerHTML = `<div class="top-list">${items.join("")}</div>
+    $("top").innerHTML = `${channel}${channel ? `<h4 class="sub">Most-liked viewer comments</h4>` : ""}<div class="top-list">${items.join("")}</div>
         <p class="subtle">The most-liked comments we read${partial ? ", from the newest threads only, so older popular comments can be missing" : ""}. YouTube's own “Top comments” order also weighs replies and recency, so it can differ.</p>`;
 }
 
@@ -523,6 +540,7 @@ function renderPlot(r) {
     if (first) info(first.account); else $("plot-info").textContent = "Hover over a dot to see the account.";
 }
 
+$("top").addEventListener("click", (ev) => { const b = ev.target.closest("[data-f]"); if (b) showComments(b.dataset.f); });
 $("plot-info").addEventListener("click", (ev) => { const b = ev.target.closest("[data-acct]"); if (b) showComments(`acct:${b.dataset.acct}`); });
 
 // 6. Tone
@@ -662,6 +680,7 @@ function matches(c, f) {
     if (f === "all") return true;
     if (f === "grouped") return !!c.group;
     if (f.startsWith("acct:")) return c.account === f.slice(5);
+    if (f === "channel") return !!c.creator;
     if (SENTIMENTS.includes(f)) return c.sentiment === f;
     if (f.startsWith("stance:")) return c.stance === f.slice(7);
     return c.group === f;
@@ -679,6 +698,7 @@ function renderComments() {
     const cs = report.comments;
     const sides = (report.brief?.sides || []).map((s) => [`stance:${s.id}`, s.label]);
     const options = [["all", "All"], ["grouped", "In a group"], ...report.groups.map((g) => [g.id, g.id]), ...sides, ...SENTIMENTS.map((s) => [s, s[0].toUpperCase() + s.slice(1)])];
+    if (cs.some((c) => c.creator)) options.splice(2, 0, ["channel", "From the channel"]);
     if (filter.startsWith("acct:")) options.push([filter, filter.slice(5)]);
     $("filters").innerHTML = options.map(([k, label]) =>
         `<button type="button" data-f="${esc(k)}" class="${k === filter ? "on" : ""}">${esc(label)}<span class="n">${cs.filter((c) => matches(c, k)).length}</span></button>`).join("");

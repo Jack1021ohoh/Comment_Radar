@@ -229,6 +229,8 @@ th { color: var(--ink-3); font-weight: 600; font-size: 13px; }
 .top-comment .open { float: right; margin-left: 12px; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%;
     text-decoration: none; color: var(--ink-3); border: 1px solid var(--rule); font-size: 14px; }
 .top-comment .open:hover { color: var(--paper); background: var(--ink); border-color: var(--ink); }
+.top-list.channel .top-comment { border-top: 0; }
+.linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--ink); text-decoration: underline; text-decoration-color: var(--red); text-underline-offset: 3px; cursor: pointer; }
 .tag.ok { background: var(--clear-soft); color: var(--clear); }
 .tag.warn { background: var(--amber-soft); color: var(--amber); }
 .tag.alarm { background: var(--red-soft); color: var(--red); }
