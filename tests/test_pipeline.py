@@ -43,9 +43,10 @@ def fake_watch(monkeypatch):
 
 
 def label(prompt: str) -> StanceLabels:
-    """The fake Labeler: S1 for comments that say "corrupt", neutral otherwise."""
+    """The fake Labeler: S1 for comments that say "corrupt", neutral otherwise; a question if it asks one."""
     lines = prompt.split("Comments:\n", 1)[1].splitlines()
-    return StanceLabels(labels=[StanceLabel(n=int(l.split(".", 1)[0]), stance="S1" if "corrupt" in l.lower() else "neutral")
+    return StanceLabels(labels=[StanceLabel(n=int(l.split(".", 1)[0]), stance="S1" if "corrupt" in l.lower() else "neutral",
+                                            kind="question" if "?" in l else "Other")
                                 for l in lines if l.strip()])
 
 
@@ -68,13 +69,15 @@ def fake_agents(monkeypatch, verdicts: dict[str, str], accuse: bool = False):
         if agent.name.startswith("Investigator"):
             headline = "acct_1a2b3c is a bot." if accuse else "Six new accounts praised one advisor within 15 minutes."
             out = Finding(group_id=gid, pattern="promotion_reply_chain", purpose="promote_or_scam", headline=headline,
-                          evidence=["6 accounts", "all under 30 days old"], likely_purpose="promote a scam", confidence=0.8)
+                          evidence=["6 accounts", "all under 30 days old"], likely_purpose="promote a scam", confidence=0.8,
+                          viewer_warning="These replies push an investment advisor: don't contact them or send money.")
         elif agent.name.startswith("Defense"):
             v = verdicts.get(gid, "keep")
             out = Defense(group_id=gid, innocent_explanation="Fans of the channel", holds_up=v == "dismiss", verdict=v,
                           confidence={"keep": 0.8, "downgrade": 0.5, "dismiss": 0.6}[v], reason="numbers")
         else:
-            out = Summary(headline="Coordinated replies found", summary="Two groups.")
+            out = Summary(headline="Coordinated replies found", summary="Two groups.",
+                          questions=["What does the advisor promise?", "Who replies to the scam?", "What do viewers ask?"])
         return SimpleNamespace(final_output=out)
 
     monkeypatch.setattr(Runner, "run", run)
@@ -98,6 +101,20 @@ def test_full_run(monkeypatch, scam_thread):
     assert report["sentiment"]["grouped"]["n"] == 11
     assert all("author_name" not in c and "author_id" not in c for c in report["comments"])
     json.dumps(report)  # the page gets it as JSON
+
+
+def test_report_has_what_general_readers_see(monkeypatch, scam_thread):
+    """Comment kinds from the Labeler, a viewer warning from the Investigator, follow-up questions from the Reporter."""
+    fake_agents(monkeypatch, {})
+    report = asyncio.run(pipeline.analyze(URL, InProcess()))
+    kinds = {r["kind"]: r for r in report["kinds"]["rows"]}
+    assert set(kinds) == {"question", "request", "complaint", "praise", "joke", "other"}
+    assert kinds["question"]["labelled"] >= 1 and kinds["other"]["labelled"] > kinds["question"]["labelled"]
+    assert round(sum(r["share"] for r in kinds.values()), 2) == 1.0
+    asked = [c for c in report["comments"] if c["kind"] == "question"]
+    assert asked and all("?" in c["text"] for c in asked)  # "Other" from the model is read as other
+    assert report["groups"][0]["finding"]["viewer_warning"].startswith("These replies push")
+    assert len(report["summary"]["questions"]) == 3
 
 
 def test_page_gets_previews_while_the_agents_run(monkeypatch, scam_thread):

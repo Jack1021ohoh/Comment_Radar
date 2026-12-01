@@ -282,6 +282,7 @@ function renderGlance(r) {
             lines.push(["alarm", `${held.length === 1 ? "One group" : `${held.length} groups`} of accounts ${r.verdict.level === "coordinated" ? "acted" : "may have acted"} together: `
                 + held.map((g) => `${g.n_accounts} accounts ${PLAIN[g.finding?.pattern || g.pattern] || "acting together"}`).join("; ")
                 + `. ${held.length === 1 ? "It" : "They"} wrote ${pct(wrote)} of the comments.`]);
+            held.filter((g) => g.finding?.viewer_warning?.trim()).forEach((g) => lines.push(["alarm", `⚠ ${esc(g.finding.viewer_warning.trim())}`]));
         } else if (r.groups.length) {
             lines.push(["ok", `Most of these ${n.toLocaleString()} comments look like ordinary viewers. ${r.groups.length === 1 ? "One possible group" : `${r.groups.length} possible groups`} looked suspicious at first, but none held up.`]);
         } else {
@@ -293,6 +294,12 @@ function renderGlance(r) {
         const pushed = (r.stance.rows || []).filter((x) => x.pushed);
         lines.push(["info", `Commenters are split: about ${sides.slice(0, 2).map((x) => `${pct(x.overall.share)} say “${esc(x.label)}”`).join(" and ")}${sides.length > 2 ? ", and smaller shares other things" : ""}.`
             + (pushed.length ? ` New accounts push ${pushed.map((x) => `“${esc(x.label)}”`).join(" and ")} far more than established commenters do.` : "")]);
+    }
+    const VERBS = { question: "ask a question", request: "ask the creator for something", complaint: "complain about the video itself" };
+    const asks = (r.kinds?.rows || []).filter((x) => VERBS[x.kind] && x.share >= 0.05).sort((a, z) => z.share - a.share)[0];
+    if (asks) {
+        const ex = examplesOf(r, (c) => c.kind === asks.kind, 1)[0];
+        lines.push(["info", `About ${pct(asks.share)} of comments ${VERBS[asks.kind]}${ex ? `, like “${esc(clip(ex.text.trim(), 110))}”` : ""}.`]);
     }
     const tone = r.sentiment?.all;
     if (tone?.n) {
@@ -427,19 +434,39 @@ const splitColor = (r, key) => {
 const method = (html) => `<details class="method"><summary>How we measured this</summary><p>${html}</p></details>`;
 const clip = (s, n) => (s.length > n ? s.slice(0, n).replace(/\s+\S*$/, "") + "…" : s);
 
-// What a side sounds like: its most-liked comments, top-level first (a reply like "exactly" means little alone),
-// never from a group that held up, and long enough to say something.
-function examplesOf(r, key, k = 3) {
+// What a side (or a kind of comment) sounds like: its most-liked comments, top-level first (a reply like "exactly"
+// means little alone), never from a group that held up, and long enough to say something.
+function examplesOf(r, test, k = 3) {
     const flagged = new Set(r.groups.filter((g) => HELD.includes(g.status)).map((g) => g.id));
-    const pool = r.comments.filter((c) => c.stance === key && !flagged.has(c.group));
+    const pool = r.comments.filter((c) => test(c) && !flagged.has(c.group));
     const said = pool.filter((c) => c.text.trim().length >= 20);
     return (said.length ? said : pool).slice().sort((a, z) => (a.is_reply - z.is_reply) || (z.likes - a.likes)).slice(0, k);
+}
+
+// What else comes up: what comments do besides taking a side (the Labeler's kind), as estimated shares of comments.
+const KIND_NAMES = { question: "Questions", request: "Requests", complaint: "Complaints about the video", praise: "Praise", joke: "Jokes" };
+const KIND_SHOWN = ["question", "request", "complaint"];  // the kinds worth reading examples of
+function renderKinds(r) {
+    const rows = (r.kinds?.rows || []).filter((x) => KIND_NAMES[x.kind] && x.share > 0).sort((a, z) => z.share - a.share);
+    if (!rows.length) return "";
+    const voices = KIND_SHOWN.map((k) => rows.find((x) => x.kind === k)).filter(Boolean).map((x) => {
+        const quotes = examplesOf(r, (c) => c.kind === x.kind);
+        return `<div class="voice" style="--gc:var(--ink-3)">
+            <div class="voice-head"><b><i></i>${esc(KIND_NAMES[x.kind])}</b><span>about ${pct(x.share)}</span></div>
+            ${quotes.length ? `<div class="quotes">${quotes.map((c) => `<blockquote>${esc(clip(c.text.trim(), 280))}
+                <cite>${plural(c.likes, "like")}${c.is_reply ? " · a reply" : ""}</cite></blockquote>`).join("")}</div>` : ""}
+        </div>`;
+    }).join("");
+    return `<h4 class="sub">What else comes up</h4>
+        <div class="key">${rows.map((x) => `<span><b>about ${pct(x.share)}</b> ${esc(KIND_NAMES[x.kind].toLowerCase())}</span>`).join("")}</div>
+        <div class="voices">${voices}</div>
+        ${method(`Gemini also gave each labelled comment one kind: a question, a request to the creator, a complaint about the video itself, praise, a joke, or none of these. The shares are of comments, weighted by how many comments new and established accounts wrote (${(r.kinds.labelled || 0).toLocaleString()} labelled of ${(r.kinds.comments || 0).toLocaleString()}). Examples are the most liked, leaving out groups that held up.`)}`;
 }
 
 function renderSplit(r, split) {
     const st = r.stance, sides = split.filter((x) => isSide(r, x.stance)), others = split.filter((x) => !isSide(r, x.stance));
     const voices = sides.map((x) => {
-        const quotes = examplesOf(r, x.stance);
+        const quotes = examplesOf(r, (c) => c.stance === x.stance);
         return `<div class="voice" style="--gc:${splitColor(r, x.stance)}">
             <div class="voice-head"><b><i></i>${esc(x.label)}</b><span>about ${pct(x.overall.share)}</span></div>
             <small>${esc((r.brief.sides || []).find((s) => s.id === x.stance)?.description || "")}</small>
@@ -486,6 +513,7 @@ function renderSides(r) {
         : st.new_accounts < 10 ? `Only ${plural(st.new_accounts, "new account")} commented: too few to compare sides.`
         : `New accounts don't push any side.${topText}`);
     if (split.length) html += renderSplit(r, split);
+    html += renderKinds(r);
     const rows = st.rows.filter((x) => x.new.accounts || x.established.accounts);
     html += `<h4 class="sub">New accounts against established commenters</h4><div class="sides">${rows.map((x) => `<div class="side ${x.tested ? "" : "quiet"}">
             <div class="side-head"><div><b>${esc(stanceName(r, x.stance))}</b><small>${esc((b.sides || []).find((s) => s.id === x.stance)?.description || UNTESTED[x.stance] || "Comments that push a subject the video isn't about.")}</small></div>
@@ -533,6 +561,7 @@ function groupCard(g, r) {
         <div class="group-top"><span class="group-name">${esc(g.id)} · ${esc(PATTERNS[f?.pattern] || PATTERNS[g.pattern] || g.pattern)}</span>
             <span class="badge ${esc(g.status)}">${esc(RULINGS[g.status] || g.status)}${g.confidence != null ? ` · ${pct(g.confidence)} confidence` : ""}</span></div>
         <h3>${esc(f ? f.headline : "Accounts linked by the statistics")}</h3>
+        ${f?.viewer_warning?.trim() ? `<p class="warning">⚠ ${esc(f.viewer_warning.trim())}</p>` : ""}
         <div class="facts">${g.n_accounts} accounts · ${g.n_comments} comments · ${esc(when(g.first_at))}${g.features.span_minutes != null ? `, all within ${duration(g.features.span_minutes)}` : ""}${f ? ` · ${esc(PURPOSES[f.purpose] || "Purpose")}: ${esc(f.likely_purpose)}` : ""}${g.features.steering_stance ? ` · side: “${esc(stanceName(r, g.features.steering_stance))}”` : ""}</div>
         <h4>Why we flagged it</h4><ul class="why">${why.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
         <h4>What they wrote</h4><div class="quotes">${quotes}</div>
@@ -696,6 +725,8 @@ function renderTiming(r) {
 
 // 8. Ask a follow-up
 function suggestions(r) {
+    const own = (r.summary?.questions || []).map((q) => String(q).trim()).filter(Boolean);
+    if (own.length >= 2) return own.slice(0, 3);
     const g = r.groups.find((x) => HELD.includes(x.status));
     if (g) return [`What does ${g.id} want readers to believe?`, `When were ${g.id}'s accounts created?`, "What do established commenters mostly say?"];
     return ["Why was nothing flagged?", "Which side do most commenters take, and why?", "What do the new accounts say?"];
@@ -800,7 +831,7 @@ function renderComments() {
             <div class="c-meta"><span class="who">${esc(c.account || "unknown")}</span><span>${esc(when(c.published_at))}</span>
                 <a href="${esc(view.video.url)}&lc=${encodeURIComponent(c.id)}" target="_blank" rel="noopener">Open on YouTube</a></div>
             <div><p class="c-text">${esc(c.text)}</p>
-                <div class="tags">${c.group ? `<span class="tag group">${esc(c.group)}</span>` : ""}${c.sentiment ? `<span class="tag ${esc(c.sentiment)}">${esc(c.sentiment)}</span>` : ""}${c.stance ? `<span class="tag">${esc(stanceName(view, c.stance))}</span>` : ""}${c.is_reply ? `<span class="tag">reply</span>` : ""}</div></div>
+                <div class="tags">${c.group ? `<span class="tag group">${esc(c.group)}</span>` : ""}${c.sentiment ? `<span class="tag ${esc(c.sentiment)}">${esc(c.sentiment)}</span>` : ""}${c.stance ? `<span class="tag">${esc(stanceName(view, c.stance))}</span>` : ""}${KIND_NAMES[c.kind] ? `<span class="tag">${esc(c.kind)}</span>` : ""}${c.is_reply ? `<span class="tag">reply</span>` : ""}</div></div>
         </div>`).join("") : `<p class="subtle">No comments match.</p>`;
     $("more").classList.toggle("hidden", list.length <= shown);
 }

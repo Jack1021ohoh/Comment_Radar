@@ -41,7 +41,7 @@ full, a repeat included (no saved results), so each costs about 2.5 minutes and 
 | At a glance | The whole report in 3 or 4 plain sentences, written by code from the numbers below. |
 | 1 Verdict | Are fake-looking accounts steering or gaming this comment section? |
 | 2 Top comments | The 5 most-liked viewer comments: how old each account is, and whether a group wrote it or replies under it. The channel's own comments are shown apart. |
-| 3 The video and its sides | What the video says (Gemini watched the first 10 minutes), how all commenters split between its sides with example comments, and which side new accounts take against established ones. A red "Pushed by new accounts" tag means a side passed the statistical test. |
+| 3 The video and its sides | What the video says (Gemini watched the first 10 minutes), how all commenters split between its sides with example comments, what viewers ask, request or complain about, and which side new accounts take against established ones. A red "Pushed by new accounts" tag means a side passed the statistical test. |
 | 4 Groups | Each group of accounts acting together: the Investigator's evidence, the Defense's innocent reading, and the ruling. |
 | 5 How they stand out | Every account is a dot. Closer to the centre = newer account; clockwise = order of first comment. A cluster of coloured dots near the centre = new accounts that showed up together. |
 | 6 Tone | Sentiment of group comments vs everyone else (ML model). |

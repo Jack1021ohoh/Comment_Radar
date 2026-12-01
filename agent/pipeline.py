@@ -37,7 +37,7 @@ from agents.mcp import MCPServer, MCPServerStdio, create_static_tool_filter
 from . import prompts, remote
 from .guardrails import accusations, groups_not_people, scrub
 from .logs import save_run, setup as setup_logging
-from .schemas import Defense, Finding, StanceLabels, Summary
+from .schemas import KINDS, Defense, Finding, StanceLabels, Summary
 from .video import watch
 
 log = setup_logging()
@@ -167,8 +167,9 @@ async def run_agent(agent: Agent, prompt: str, hooks: Usage, name: str):
                                              for k, v in output.model_dump().items()})
 
 
-async def label_stances(agent: Agent, brief: dict, comments: list[dict], hooks: Usage) -> dict[str, str]:
-    """comment id -> stance, for the comments the Labeler could label. A failed batch is skipped."""
+async def label_stances(agent: Agent, brief: dict, comments: list[dict], hooks: Usage) -> tuple[dict[str, str], dict[str, str]]:
+    """(comment id -> stance, comment id -> kind), for the comments the Labeler could label. A failed batch is
+    skipped; a kind it doesn't know is dropped, not the comment's stance."""
     sides = brief["sides"]
     allowed = {s["id"] for s in sides} | {"off_topic", "promotion", "neutral"}
     head = (f"The video: {brief['summary']}\nSides:\n" + "\n".join(f"{s['id']}: {s['label']}. {s['description']}" for s in sides)
@@ -186,20 +187,26 @@ async def label_stances(agent: Agent, brief: dict, comments: list[dict], hooks: 
                 out = (await Runner.run(agent.clone(name=f"Labeler {i}"), head + lines, hooks=hooks, max_turns=1)).final_output
             except Exception:
                 log.exception("labeling batch %d failed", i)
-                return {}
-        labels = {}
+                return {}, {}
+        labels, kinds = {}, {}
         for lab in out.labels:
+            if not 0 <= lab.n < len(batch):
+                continue
             stance = lab.stance.strip()
             stance = stance.upper() if re.fullmatch(r"[sS]\d", stance) else stance.lower().replace(" ", "_")
-            if 0 <= lab.n < len(batch) and stance in allowed:
+            if stance in allowed:
                 labels[batch[lab.n]["id"]] = stance
-        return labels
+            if lab.kind.strip().lower() in KINDS:
+                kinds[batch[lab.n]["id"]] = lab.kind.strip().lower()
+        return labels, kinds
 
     batches = [comments[i:i + LABEL_BATCH] for i in range(0, len(comments), LABEL_BATCH)]
-    out: dict[str, str] = {}
-    for labels in await asyncio.gather(*(one(i, b) for i, b in enumerate(batches))):
-        out.update(labels)
-    return out
+    stances: dict[str, str] = {}
+    kinds: dict[str, str] = {}
+    for labels, batch_kinds in await asyncio.gather(*(one(i, b) for i, b in enumerate(batches))):
+        stances.update(labels)
+        kinds.update(batch_kinds)
+    return stances, kinds
 
 
 def clamp(x: float) -> float:
@@ -220,8 +227,8 @@ def verdict_of(groups: list[dict]) -> dict:
 
 
 # What the page draws, from report_data: the same keys in a preview and in the finished report.
-PAGE_KEYS = ("video", "comments", "accounts", "coverage", "brief", "stance", "timeline", "sentiment", "baseline",
-             "sentiment_model", "settings")
+PAGE_KEYS = ("video", "comments", "accounts", "coverage", "brief", "stance", "kinds", "timeline", "sentiment",
+             "baseline", "sentiment_model", "settings")
 
 
 def no_events(event: dict) -> None:
@@ -292,8 +299,9 @@ async def analyze(url: str, server: MCPServer, emit=no_events, *, fresh: bool = 
             step("watch", "done", brief=brief)
             step("stance", "start", comments=len(sample["comments"]), new=sample["new_labelled"],
                  sampled=sample["established_sampled"])
-            stances = await label_stances(agents["labeler"], brief, sample["comments"], hooks)
-            saved = await call(server, "save_stances", {"thread_id": thread_id, "brief": brief, "stances": stances})
+            stances, kinds = await label_stances(agents["labeler"], brief, sample["comments"], hooks)
+            saved = await call(server, "save_stances", {"thread_id": thread_id, "brief": brief, "stances": stances,
+                                                        "kinds": kinds})
             step("stance", "done", saved=saved)
 
         await asyncio.gather(read_tone(), read_sides())
@@ -359,6 +367,7 @@ async def analyze(url: str, server: MCPServer, emit=no_events, *, fresh: bool = 
         try:
             brief = {"video": {k: data["video"][k] for k in ("title", "channel_title", "was_live_or_premiere", "comment_count")},
                      "what_the_video_says": data.get("brief"), "sides_new_accounts_take": data.get("stance"),
+                     "what_comments_do": data.get("kinds"),
                      "comments_analyzed": len(data["comments"]), "coverage": data.get("coverage"), "baseline": data["baseline"], "sentiment": data["sentiment"],
                      "verdict": verdict, "groups": [{k: g[k] for k in ("id", "n_accounts", "n_comments", "score", "status",
                                                                        "confidence", "finding", "defense")} for g in groups]}

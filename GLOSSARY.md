@@ -33,6 +33,9 @@ One position commenters take on what the video says (e.g. "The reinstatement is 
 **Stance**:
 The side one comment takes, or off topic, promotion, or no side.
 
+**Kind**:
+What one comment does besides taking a side: a question, a request to the creator, a complaint about the video itself, praise, a joke, or other. Given with its stance, to the same comments.
+
 **Creator**:
 The account that posted the video (on YouTube, its channel). Left out of stances, groups and top comments; the page shows its comments apart.
 _Avoid_: Owner, uploader

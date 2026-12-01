@@ -33,10 +33,10 @@ link ─► radar-mcp: fetch comments + profiles ─┬─► sentiment model �
 
 1. **radar-mcp** reads the comment section from the YouTube Data API as whole reply threads (a comment and every reply under it), newest first, up to 3,000 comments, plus each commenter's channel (creation date, uploads, subscribers). See [How much of a section it reads](#how-much-of-a-section-it-reads).
 2. A **sentiment model** (`cardiffnlp/twitter-roberta-base-sentiment-latest`, on CPU) labels every comment negative, neutral or positive.
-3. **Watcher**: Gemini watches the first 10 minutes of the video (low resolution, about 55k tokens at most) and writes what it says and the 2 to 4 **sides** commenters take on it. **Labelers** (Gemini flash-lite, in parallel batches) give a stance to every comment by a new account (under 180 days old) and to a random sample of 600 other comments. Code then compares new and established accounts side by side: a side new accounts take far more often (Fisher's exact test, p < 0.01 after a Bonferroni correction, at least 1.5× as often) is **pushed**, and the new accounts pushing it become a candidate group.
+3. **Watcher**: Gemini watches the first 10 minutes of the video (low resolution, about 55k tokens at most) and writes what it says and the 2 to 4 **sides** commenters take on it. **Labelers** (Gemini flash-lite, in parallel batches) give a stance to every comment by a new account (under 180 days old) and to a random sample of 600 other comments, and a **kind**: a question, a request to the creator, a complaint about the video itself, praise, a joke, or none of these. Code then compares new and established accounts side by side: a side new accounts take far more often (Fisher's exact test, p < 0.01 after a Bonferroni correction, at least 1.5× as often) is **pushed**, and the new accounts pushing it become a candidate group.
 4. **Signals** link two accounts when their comments are near-copies, or when young accounts crowd a stretch of one reply thread more than chance allows (a binomial test against the section's own rate of young accounts, p < 0.001). Linked accounts form candidate groups, each scored from 0 to 1.
-5. For each strong candidate, an **Investigator** makes the case with the MCP tools, then a **Defense** looks for the innocent explanation (a premiere, a fan community, a popular phrase) and keeps, downgrades or dismisses it.
-6. Code decides the verdict from their structured outputs; a **Reporter** writes the headline.
+5. For each strong candidate, an **Investigator** makes the case with the MCP tools, then a **Defense** looks for the innocent explanation (a premiere, a fan community, a popular phrase) and keeps, downgrades or dismisses it. For a promotion or scam ring the Investigator also writes a plain warning for viewers (what the pitch is, what not to do).
+6. Code decides the verdict from their structured outputs; a **Reporter** writes the headline and suggests 3 follow-up questions for this video.
 7. **Ask the radar**: follow-up questions in any language. An Analyst agent answers with the same MCP tools (it can search and count comments), so answers carry numbers from the data.
 
 On Cloud Run this is two services: the app (the page, the order of steps, every Gemini call) and radar-mcp (YouTube, the data, the sentiment model, the statistics). They talk only over MCP. See [Deploy](#deploy).
@@ -45,12 +45,12 @@ On Cloud Run this is two services: the app (the page, the order of steps, every 
 
 The report reads top to bottom, plain answers first and the evidence under them:
 
-- **At a glance**: three or four plain sentences (any groups, how commenters split, the tone, whether groups wrote or reply under the top comments). Code writes them from the report's numbers, not a model, so they always match the sections below.
+- **At a glance**: a few plain sentences (any groups, with the viewer warning for a scam ring; how commenters split; what viewers ask or complain about; the tone; whether groups wrote or reply under the top comments). Code writes them from the report's numbers, not a model, so they always match the sections below.
 - **1. Verdict**: whether accounts acted together, and the Reporter's headline.
 - **2. Top comments**: the 5 most-liked viewer comments, each with its account's age and a warning when a group that held up wrote it or replies under it. The channel's own comments are shown apart: its most-liked one (often the pinned one; the YouTube API doesn't say which is pinned) and a count of its replies.
-- **3. Sides**: what the video says; how all commenters split between its sides, with the most-liked comments for each (never from a group that held up); and whether new accounts take a side far more often than established ones.
+- **3. Sides**: what the video says; how all commenters split between its sides, with the most-liked comments for each (never from a group that held up); what else comes up (shares of questions, requests, complaints, praise and jokes, with examples); and whether new accounts take a side far more often than established ones.
 - **4–7. Groups, Accounts, Tone, Timing**: the evidence for each group, every account as a dot, sentiment, and when comments arrived.
-- **8. Ask**: follow-up questions.
+- **8. Ask**: follow-up questions, with the Reporter's suggestions for this video.
 
 The statistics behind each section (tests, thresholds, how a share is estimated) fold away under **How we measured this**.
 

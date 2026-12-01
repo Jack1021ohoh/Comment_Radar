@@ -104,6 +104,7 @@ def _comment_view(c: dict, thread: dict) -> dict:
         "likes": c.get("like_count", 0),
         "sentiment": (thread.get("sentiment") or {}).get(c["id"]),
         "stance": (thread.get("stances") or {}).get(c["id"]),
+        "kind": (thread.get("kinds") or {}).get(c["id"]),
         "text": c["text"][:MAX_TEXT],
     }
 
@@ -220,18 +221,20 @@ def stance_sample(thread_id: str, sample_size: int = STANCE_SAMPLE) -> dict:
 
 
 @mcp.tool()
-def save_stances(thread_id: str, brief: dict, stances: dict[str, str]) -> dict:
-    """Store what the video says and each labelled comment's stance, for find_groups.
+def save_stances(thread_id: str, brief: dict, stances: dict[str, str], kinds: dict[str, str] | None = None) -> dict:
+    """Store what the video says and each labelled comment's stance and kind, for find_groups.
     brief: {"summary", "claims": [...], "sides": [{"id": "S1", "label", "description"}], "source"}.
-    stances: comment id -> a side id, or off_topic, promotion or neutral."""
+    stances: comment id -> a side id, or off_topic, promotion or neutral.
+    kinds: comment id -> question, request, complaint, praise, joke or other."""
     thread = _thread(thread_id)
     sides = [s for s in brief.get("sides") or [] if isinstance(s, dict) and s.get("id")]
     allowed = {s["id"] for s in sides} | set(STANCES)
     known = {c["id"] for c in thread["comments"]}
     clean = {cid: s for cid, s in stances.items() if cid in known and s in allowed}
-    store.update(thread_id, brief={**brief, "sides": sides}, stances=clean)
+    clean_kinds = {cid: k for cid, k in (kinds or {}).items() if cid in known and k in signals.KINDS}
+    store.update(thread_id, brief={**brief, "sides": sides}, stances=clean, kinds=clean_kinds)
     return {"thread_id": thread_id, "saved": len(clean), "dropped": len(stances) - len(clean),
-            "by_stance": dict(Counter(clean.values()))}
+            "by_stance": dict(Counter(clean.values())), "by_kind": dict(Counter(clean_kinds.values()))}
 
 
 def _as_json(value) -> str:
@@ -246,7 +249,7 @@ async def find_groups(thread_id: str) -> dict:
     thread = _thread(thread_id)
     result = await asyncio.to_thread(signals.find_groups, thread["video"], thread["comments"], thread["accounts"],
                                      thread.get("sentiment") or {}, thread.get("stances") or {},
-                                     (thread.get("brief") or {}).get("sides") or [])
+                                     (thread.get("brief") or {}).get("sides") or [], thread.get("kinds") or {})
     # Rewrite the cached file only when the groups changed: a repeat analysis of a cached video gives the same
     # result, and a cache that deletes files by their last write (as a Cloud Storage bucket with an age rule
     # does) would otherwise keep YouTube data past its 30 days.
@@ -325,16 +328,18 @@ def get_account(thread_id: str, account: str) -> dict:
 
 @mcp.tool()
 def search_comments(thread_id: str, query: str = "", sentiment: str = "", group: str = "", replies_only: bool = False,
-                    stance: str = "", limit: int = 20) -> dict:
+                    stance: str = "", kind: str = "", limit: int = 20) -> dict:
     """Find and count comments in the thread. query: words that must all appear (any case); empty matches every comment.
     sentiment: negative, neutral or positive. group: a group id like G1, "any" for comments in any group, or "none" for
     comments outside every group. stance: a side id like S1, or off_topic, promotion, neutral (only labelled comments
-    have one: new accounts' and a sample of the rest). Returns the number of matches, their split by sentiment,
-    stance and group, and up to limit (at most 50) matching comments, oldest first."""
+    have one: new accounts' and a sample of the rest). kind: question, request, complaint, praise, joke or other
+    (the same labelled comments). Returns the number of matches, their split by sentiment, stance and group, and up
+    to limit (at most 50) matching comments, oldest first."""
     thread = _thread(thread_id)
     group_of = {cid: g["id"] for g in (thread.get("analysis") or {}).get("groups", []) for cid in g["comment_ids"]}
     labels = thread.get("sentiment") or {}
     stances = thread.get("stances") or {}
+    kinds = thread.get("kinds") or {}
     words = [w.lower() for w in query.split()]
     hits = []
     for c in sorted(thread["comments"], key=lambda c: c.get("published_at") or ""):
@@ -348,6 +353,8 @@ def search_comments(thread_id: str, query: str = "", sentiment: str = "", group:
         if replies_only and not c.get("parent_id"):
             continue
         if stance and stances.get(c["id"]) != (stance.upper() if stance.upper().startswith("S") and stance[1:].isdigit() else stance.lower()):
+            continue
+        if kind and kinds.get(c["id"]) != kind.lower():
             continue
         hits.append((c, g))
     return {
@@ -390,6 +397,7 @@ def report_data(thread_id: str) -> dict:
         "coverage": _coverage(thread),
         "brief": thread.get("brief"),
         "stance": analysis.get("stance"),
+        "kinds": analysis.get("kinds"),
         "sentiment_model": thread.get("sentiment_model"),
         "comments": comments,
         "accounts": accounts,

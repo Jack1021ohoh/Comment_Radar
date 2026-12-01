@@ -129,6 +129,18 @@ def test_overall_split_weights_the_sample_by_how_many_commenters_it_stands_for()
     assert overall["off_topic"] == overall["promotion"] == 0.0
 
 
+def test_comment_kinds_are_weighted_by_how_many_comments_each_kind_of_account_wrote():
+    """15 new accounts' comments all labelled (all questions); 30 of 300 established ones (all praise)."""
+    t = synthetic.thread(synthetic.organic_thread(300), synthetic.steering_wave(15))
+    kinds = {c["id"]: "question" for c in t["comments"] if c["id"].startswith("wave")}
+    kinds |= {c["id"]: "praise" for c in [c for c in t["comments"] if c["id"].startswith("org")][::10]}
+    split = signals.kind_split(t["comments"], t["accounts"], kinds)
+    share = {r["kind"]: r["share"] for r in split["rows"]}
+    assert split["labelled"] == 45 and split["comments"] == 315
+    assert share["question"] == round(15 / 315, 3) and share["praise"] == round(300 / 315, 3)  # not 15/45 and 30/45
+    assert share["complaint"] == 0.0
+
+
 def test_new_accounts_sharing_the_crowd_view_are_not_steering():
     """Half of everyone says "corrupt", new accounts included: a popular view, not a push."""
     comments, accounts = synthetic.organic_thread(300)
