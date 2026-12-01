@@ -7,6 +7,7 @@ const EXAMPLES = [
 ];
 const PATTERNS = {
     opinion_steering: "Opinion steering", steering: "New accounts pushing one side",
+    talking_point_flood: "Talking-point flood", flood: "Talking-point flood",
     promotion_reply_chain: "Promotion reply chain", copy_paste_campaign: "Copy-paste campaign",
     coordinated_burst: "Coordinated burst", new_account_cluster: "New-account cluster", unclear: "Unclear pattern",
     reply_chain: "Reply chain", copy_paste: "Near-copy comments", mixed: "Mixed signals",
@@ -26,6 +27,12 @@ const SIGNAL_NAMES = {
     stance_push: "Push a side new accounts favour",
 };
 const OTHER_STANCES = { off_topic: "Off topic", promotion: "Promotion", neutral: "No side" };
+// How a side stands to the video's message (signals.RELATIONS, plus none for neutral), and a comment's attitude to it.
+const RELATIONS = {
+    with_video: ["Goes with the video", "var(--g5)"], against_video: ["Goes against the video", "var(--g3)"],
+    elsewhere: ["Pushes another subject", "var(--g4)"], none: ["Takes no side", "var(--neutral)"],
+};
+const ATTITUDE_TAGS = { agree: "agrees with the video", disagree: "disagrees with the video", mock: "mocks the video" };
 const UNTESTED = {
     promotion: "Ads for a person, coin or service. Not tested as a side: promotion rings are checked in section 4, Groups.",
     neutral: "Questions, jokes, plain facts. Not a side, so not tested.",
@@ -172,6 +179,8 @@ function handle(e) {
             wire(`Tone: ${pct(d.negative)} negative, ${pct(d.neutral)} neutral, ${pct(d.positive)} positive.`);
         }
         if (e.step === "signals" && e.status === "done") {
+            const floods = (e.points || []).filter((p) => p.flood);
+            if (floods.length) wire(`Flooded: ${floods.map((p) => `${pointName(p)} (${p.n_accounts} accounts)`).join(", ")}.`);
             const pushed = (e.stance?.rows || []).filter((x) => x.pushed);
             if (e.stance) wire(pushed.length ? `New accounts push: ${pushed.map((x) => `“${x.label}” (${x.lift ? x.lift + "×" : "only them"})`).join(", ")}.`
                 : "New accounts take the same sides as established commenters.");
@@ -267,6 +276,7 @@ function coverageText(r) {
 // At a glance: the report in a few plain sentences, written by code from the same numbers the sections show.
 const PLAIN = {
     steering: "pushing one side of the debate", opinion_steering: "pushing one side of the debate",
+    flood: "flooding the section with one talking point", talking_point_flood: "flooding the section with one talking point",
     promotion_reply_chain: "promoting someone in chains of replies", copy_paste_campaign: "posting near-identical comments",
     copy_paste: "posting near-identical comments", reply_chain: "piling into the same reply threads",
     coordinated_burst: "posting together in one burst", new_account_cluster: "new accounts created around the same time",
@@ -295,6 +305,14 @@ function renderGlance(r) {
         lines.push(["info", `Commenters are split: about ${sides.slice(0, 2).map((x) => `${pct(x.overall.share)} say “${esc(x.label)}”`).join(" and ")}${sides.length > 2 ? ", and smaller shares other things" : ""}.`
             + (pushed.length ? ` New accounts push ${pushed.map((x) => `“${esc(x.label)}”`).join(" and ")} far more than established commenters do.` : "")]);
     }
+    const rel = relationShares(r);
+    if (rel && r.brief?.message) {
+        const top = Object.entries(rel).filter(([k]) => k !== "none").sort((a, z) => z[1] - a[1]);
+        const parts = top.map(([k, v]) => `${pct(v)} ${RELATION_VERBS[k]}`);
+        lines.push(["info", `The video's message: “${esc(r.brief.message)}” Of all commenters, about ${parts.slice(0, -1).join(", ")}${parts.length > 1 ? " and " : ""}${parts[parts.length - 1]}.`]);
+    }
+    (r.points || []).filter((p) => p.flood).slice(0, 2).forEach((p) => lines.push(["alarm",
+        `${p.n_accounts} accounts flooded the section with ${pointName(p)}${p.relation ? `, ${FLOOD_WAYS[p.relation]}` : ""}: ${esc(p.why[0] || "")}.`]));
     const VERBS = { question: "ask a question", request: "ask the creator for something", complaint: "complain about the video itself" };
     const asks = (r.kinds?.rows || []).filter((x) => VERBS[x.kind] && x.share >= 0.05).sort((a, z) => z.share - a.share)[0];
     if (asks) {
@@ -443,6 +461,50 @@ function examplesOf(r, test, k = 3) {
     return (said.length ? said : pool).slice().sort((a, z) => (a.is_reply - z.is_reply) || (z.likes - a.likes)).slice(0, k);
 }
 
+// Does the section follow the video? Shares of commenters by how their side stands to the video's message.
+const RELATION_VERBS = { with_video: "go along with it", against_video: "go against it", elsewhere: "push another subject", none: "take no side" };
+const FLOOD_WAYS = { with_video: "echoing the video", against_video: "going against the video", elsewhere: "pulling the discussion to another subject", none: "taking no side" };
+function relationShares(r) {
+    const rows = r.alignment?.relations;
+    return rows ? Object.fromEntries(rows.map((x) => [x.relation, x.share])) : null;
+}
+// A talking point's name: its word for a flooded name or coin, else its example, clipped.
+const pointName = (p) => (p.kind === "term" && p.terms?.length ? `“${esc(p.terms[0])}”` : `“${esc(clip(String(p.example || "").trim(), 70))}”`);
+
+function renderFollow(r) {
+    const a = r.alignment, rel = relationShares(r);
+    if (!a || !rel) return "";
+    const att = Object.fromEntries((a.attitude?.rows || []).map((x) => [x.attitude, x.share]));
+    const keys = Object.keys(RELATIONS).filter((k) => rel[k] > 0);
+    const said = a.attitude ? `About ${pct(att.agree)} of comments agree with the message, ${pct(att.disagree)} argue against it and ${pct(att.mock)} mock it.` : "";
+    const pivot = a.pivot_share ? ` About ${pct(a.pivot_share)} reject or mock it while pushing another subject.` : "";
+    return `<h4 class="sub">Do the comments follow the video?</h4>
+        <div class="split-bar">${keys.map((k) => `<span style="width:${(rel[k] * 100).toFixed(1)}%;background:${RELATIONS[k][1]}" title="${RELATIONS[k][0]}: about ${pct(rel[k])}"></span>`).join("")}</div>
+        <div class="key">${keys.map((k) => `<span><i style="background:${RELATIONS[k][1]}"></i>${RELATIONS[k][0]}: about ${pct(rel[k])}</span>`).join("")}</div>
+        ${said ? `<p class="follow">${said}${pivot}</p>` : ""}
+        ${method(`Gemini said how each side stands to the video's message: with it, against it, or on another question (off-topic comments and promotion count as another subject). The bar is commenters, each counted once with their side, weighted as in the split below. The second line is comments: Gemini also read each labelled comment's attitude to the message (agree, disagree, mock, or none).`)}`;
+}
+
+function renderPoints(r) {
+    const points = r.points || [];
+    if (!points.length) return `<h4 class="sub">What many accounts repeat</h4><p class="subtle">No line, name or slogan was repeated by ${r.settings?.min_point_accounts || 5} or more accounts.</p>`;
+    const cards = points.map((p) => {
+        const side = p.stance ? stanceName(r, p.stance) : null;
+        const facts = [`${p.n_accounts} accounts`, plural(p.n_comments, "comment"), p.span_minutes != null ? `over ${duration(p.span_minutes)}` : "",
+            `${pct(p.young_share)} new accounts`, side ? `side: “${esc(side)}”` : "", p.relation ? RELATIONS[p.relation]?.[0].toLowerCase() : ""].filter(Boolean);
+        return `<div class="voice point ${p.flood ? "flooded" : ""}" style="--gc:${p.flood ? "var(--red)" : "var(--ink-3)"}">
+            <div class="voice-head"><b><i></i>${p.kind === "term" ? `The same word: ${pointName(p)}` : "The same words"}</b>${p.flood ? `<span class="pushed">Flooded</span>` : `<span class="subtle">Not unusual</span>`}</div>
+            <small>${facts.map(esc).join(" · ")}</small>
+            <div class="quotes"><blockquote>${esc(clip(String(p.example || "").trim(), 280))}</blockquote></div>
+            ${p.why?.length ? `<ul class="why">${p.why.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
+            <p><button class="link" type="button" data-point="${esc(p.id)}">Show its ${plural(p.n_comments, "comment")}</button></p>
+        </div>`;
+    }).join("");
+    const st = r.settings || {};
+    return `<h4 class="sub">What many accounts repeat</h4><div class="voices">${cards}</div>
+        ${method(`A talking point is something at least ${st.min_point_accounts || 5} accounts say alike, over every comment read: nearly the same words (character similarity of ${st.point_similarity || 0.65} or more), or the same word, such as a name, app or coin, that many accounts write in a far tighter stretch of time than the section comments in. It is “flooded” when its accounts first said it within ${(st.flood_windows_minutes || [5, 15, 60]).join(", ")} minutes far more often than the section's own pace allows, or are far more often new accounts than the section's commenters: a binomial test, p &lt; ${st.flood_p_value || 0.0001} after correcting for every word and point tested, and at least ${st.min_flood_lift || 5}× tighter. Real viewers repeat popular lines too, so a point that isn't flooded is shown, not flagged. Accounts behind a flooded point become a group that the agents review.`)}`;
+}
+
 // What else comes up: what comments do besides taking a side (the Labeler's kind), as estimated shares of comments.
 const KIND_NAMES = { question: "Questions", request: "Requests", complaint: "Complaints about the video", praise: "Praise", joke: "Jokes" };
 const KIND_SHOWN = ["question", "request", "complaint"];  // the kinds worth reading examples of
@@ -470,7 +532,7 @@ function renderSplit(r, split) {
         const quotes = examplesOf(r, (c) => c.stance === x.stance);
         return `<div class="voice" style="--gc:${splitColor(r, x.stance)}">
             <div class="voice-head"><b><i></i>${esc(x.label)}</b><span>about ${pct(x.overall.share)}</span></div>
-            <small>${esc((r.brief.sides || []).find((s) => s.id === x.stance)?.description || "")}</small>
+            <small>${esc((r.brief.sides || []).find((s) => s.id === x.stance)?.description || "")}${(() => { const rl = (r.brief.sides || []).find((s) => s.id === x.stance)?.relation; return rl ? ` · ${esc(RELATIONS[rl][0].toLowerCase())}` : ""; })()}</small>
             ${quotes.length ? `<div class="quotes">${quotes.map((c) => `<blockquote>${esc(clip(c.text.trim(), 280))}
                 <cite>${plural(c.likes, "like")}${c.is_reply ? " · a reply" : ""}</cite></blockquote>`).join("")}</div>` : ""}
         </div>`;
@@ -492,10 +554,10 @@ function renderSides(r) {
     const src = b.source === "video"
         ? `Gemini watched ${b.duration_seconds && b.watched_seconds < b.duration_seconds ? `the first ${mmss(b.watched_seconds)} of ${mmss(b.duration_seconds)}` : "the whole video"}.`
         : "The video couldn't be watched; this comes from its title and description.";
-    let html = `<div class="brief"><p>${esc(b.summary)}</p>${b.claims?.length ? `<ul>${b.claims.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}<p class="src">${esc(src)}</p></div>`;
+    let html = `<div class="brief"><p>${esc(b.summary)}</p>${b.message ? `<p class="message"><b>Its message:</b> “${esc(b.message)}”</p>` : ""}${b.claims?.length ? `<ul>${b.claims.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}<p class="src">${esc(src)}</p></div>`;
     if (!st || !st.rows) {
         $("sides-takeaway").textContent = "The stances couldn't be read, so the sides check didn't run.";
-        $("sides").innerHTML = html;
+        $("sides").innerHTML = html + renderPoints(r);
         return;
     }
     const split = st.rows.filter((x) => x.overall?.share > 0).sort((a, z) => z.overall.share - a.overall.share);
@@ -509,10 +571,19 @@ function renderSides(r) {
     const topText = !top ? "" : Math.abs(gap) < 6
         ? ` The biggest side, “${esc(top.label)}”, is as common among both (${pct(top.new.share)} vs ${pct(top.established.share)}).`
         : ` The biggest side, “${esc(top.label)}”, comes ${gap > 0 ? "more from established commenters" : "more from new accounts"} (${pct(top.established.share)} vs ${pct(top.new.share)} of new accounts).`;
-    $("sides-takeaway").innerHTML = overallText + (pushed.length
+    const rel = relationShares(r);
+    const lead = rel ? (() => {
+        const [k, v] = Object.entries(rel).filter(([x]) => x !== "none").sort((a, z) => z[1] - a[1])[0];
+        return `The biggest share of commenters ${{ with_video: "go along with the video", against_video: "go against the video", elsewhere: "push another subject" }[k]} (about ${pct(v)}). `;
+    })() : "";
+    const floods = (r.points || []).filter((p) => p.flood);
+    const floodText = floods.length ? ` <mark>${floods.length === 1 ? "One talking point was" : `${floods.length} talking points were`} flooded</mark>: ${floods.slice(0, 2).map((p) => `${pointName(p)}, by ${p.n_accounts} accounts`).join("; ")}.` : "";
+    $("sides-takeaway").innerHTML = lead + overallText + (pushed.length
         ? pushed.map((x) => `New accounts take “${esc(x.label)}” <mark>${x.lift ? `${x.lift}× as often` : "where established commenters don't"}</mark> as established commenters (${pct(x.new.share)} vs ${pct(x.established.share)}).`).join(" ")
         : st.new_accounts < 10 ? `Only ${plural(st.new_accounts, "new account")} commented: too few to compare sides.`
-        : `New accounts don't push any side.${topText}`);
+        : `New accounts don't push any side.${topText}`) + floodText;
+    html += renderFollow(r);
+    html += renderPoints(r);
     if (split.length) html += renderSplit(r, split);
     html += renderKinds(r);
     const rows = st.rows.filter((x) => x.new.accounts || x.established.accounts);
@@ -563,7 +634,7 @@ function groupCard(g, r) {
             <span class="badge ${esc(g.status)}">${esc(RULINGS[g.status] || g.status)}${g.confidence != null ? ` · ${pct(g.confidence)} confidence` : ""}</span></div>
         <h3>${esc(f ? f.headline : "Accounts linked by the statistics")}</h3>
         ${f?.viewer_warning?.trim() ? `<p class="warning">⚠ ${esc(f.viewer_warning.trim())}</p>` : ""}
-        <div class="facts">${g.n_accounts} accounts · ${g.n_comments} comments · ${esc(when(g.first_at))}${g.features.span_minutes != null ? `, all within ${duration(g.features.span_minutes)}` : ""}${f ? ` · ${esc(PURPOSES[f.purpose] || "Purpose")}: ${esc(f.likely_purpose)}` : ""}${g.features.steering_stance ? ` · side: “${esc(stanceName(r, g.features.steering_stance))}”` : ""}</div>
+        <div class="facts">${g.n_accounts} accounts · ${g.n_comments} comments · ${esc(when(g.first_at))}${g.features.span_minutes != null ? `, all within ${duration(g.features.span_minutes)}` : ""}${f ? ` · ${esc(PURPOSES[f.purpose] || "Purpose")}: ${esc(f.likely_purpose)}` : ""}${g.features.steering_stance ? ` · side: “${esc(stanceName(r, g.features.steering_stance))}”` : ""}${(() => { const p = (r.points || []).find((x) => x.id === g.features.flood_point); return p ? ` · flooded: ${pointName(p)}` : ""; })()}</div>
         <h4>Why we flagged it</h4><ul class="why">${why.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
         <h4>What they wrote</h4><div class="quotes">${quotes}</div>
         ${defense}
@@ -577,6 +648,10 @@ function groupCard(g, r) {
     </article>`;
 }
 
+$("sides").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-point]");
+    if (b) showComments(`point:${b.dataset.point}`);
+});
 $("groups").addEventListener("click", (ev) => {
     const b = ev.target.closest("[data-group]");
     if (b) showComments(b.dataset.group);
@@ -806,6 +881,7 @@ function matches(c, f) {
     if (f === "channel") return !!c.creator;
     if (SENTIMENTS.includes(f)) return c.sentiment === f;
     if (f.startsWith("stance:")) return c.stance === f.slice(7);
+    if (f.startsWith("point:")) return c.point === f.slice(6);
     return c.group === f;
 }
 
@@ -820,7 +896,9 @@ function renderComments() {
     if (!view) return;
     const cs = view.comments;
     const sides = (view.brief?.sides || []).map((s) => [`stance:${s.id}`, s.label]);
-    const options = [["all", "All"], ["grouped", "In a group"], ...view.groups.map((g) => [g.id, g.id]), ...sides, ...SENTIMENTS.map((s) => [s, s[0].toUpperCase() + s.slice(1)])];
+    const floods = (view.points || []).filter((p) => p.flood).map((p) => [`point:${p.id}`, `Flooded: ${p.kind === "term" ? p.terms[0] : clip(String(p.example || "").trim(), 24)}`]);
+    const options = [["all", "All"], ["grouped", "In a group"], ...view.groups.map((g) => [g.id, g.id]), ...floods, ...sides, ...SENTIMENTS.map((s) => [s, s[0].toUpperCase() + s.slice(1)])];
+    if (filter.startsWith("point:") && !floods.some(([k]) => k === filter)) options.push([filter, "This talking point"]);
     if (cs.some((c) => c.creator)) options.splice(2, 0, ["channel", "From the channel"]);
     if (filter.startsWith("acct:")) options.push([filter, filter.slice(5)]);
     $("filters").innerHTML = options.map(([k, label]) =>
@@ -832,7 +910,7 @@ function renderComments() {
             <div class="c-meta"><span class="who">${esc(c.account || "unknown")}</span><span>${esc(when(c.published_at))}</span>
                 <a href="${esc(view.video.url)}&lc=${encodeURIComponent(c.id)}" target="_blank" rel="noopener">Open on YouTube</a></div>
             <div><p class="c-text">${esc(c.text)}</p>
-                <div class="tags">${c.group ? `<span class="tag group">${esc(c.group)}</span>` : ""}${c.sentiment ? `<span class="tag ${esc(c.sentiment)}">${esc(c.sentiment)}</span>` : ""}${c.stance ? `<span class="tag">${esc(stanceName(view, c.stance))}</span>` : ""}${KIND_NAMES[c.kind] ? `<span class="tag">${esc(c.kind)}</span>` : ""}${c.is_reply ? `<span class="tag">reply</span>` : ""}</div></div>
+                <div class="tags">${c.group ? `<span class="tag group">${esc(c.group)}</span>` : ""}${c.sentiment ? `<span class="tag ${esc(c.sentiment)}">${esc(c.sentiment)}</span>` : ""}${c.stance ? `<span class="tag">${esc(stanceName(view, c.stance))}</span>` : ""}${KIND_NAMES[c.kind] ? `<span class="tag">${esc(c.kind)}</span>` : ""}${ATTITUDE_TAGS[c.attitude] ? `<span class="tag">${esc(ATTITUDE_TAGS[c.attitude])}</span>` : ""}${c.point && (view.points || []).some((p) => p.id === c.point && p.flood) ? `<span class="tag alarm">flooded point</span>` : ""}${c.is_reply ? `<span class="tag">reply</span>` : ""}</div></div>
         </div>`).join("") : `<p class="subtle">No comments match.</p>`;
     $("more").classList.toggle("hidden", list.length <= shown);
 }

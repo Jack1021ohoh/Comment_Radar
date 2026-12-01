@@ -2,8 +2,14 @@
 
 Status on 2026-11-29: the base works end to end on YouTube (fetch, sentiment, watching the video, stances,
 groups, Investigator and Defense, report, follow-up questions), and it is deployed on Cloud Run as two services:
-https://comment-radar-356172035728.us-central1.run.app (Columbia accounts only). 55 tests pass. What's missing
-is below, by owner. Deadline: repo URL on Courseworks by **Wed 12/9, 11:59pm**; presentation on 12/10.
+https://comment-radar-356172035728.us-central1.run.app (Columbia accounts only). 71 tests pass. What's missing
+is below, by owner.
+
+New on 2026-12-01: the report compares the comments with the video. The Watcher also
+writes the video's **message** and whether each side goes with it, against it or elsewhere; the Labeler gives each
+comment an **attitude** (agree, disagree, mock, none); and code finds **talking points** (what 5+ accounts say alike)
+and tests whether one was **flooded** (far more bunched in time, or far younger, than the section). Flood groups are
+always reviewed by the agents. Terms are in GLOSSARY.md. Deadline: repo URL on Courseworks by **Wed 12/9, 11:59pm**; presentation on 12/10.
 
 ## 1. Run it on your machine
 
@@ -41,7 +47,7 @@ full, a repeat included (no saved results), so each costs about 2.5 minutes and 
 | At a glance | The whole report in 3 or 4 plain sentences, written by code from the numbers below. |
 | 1 Verdict | Are fake-looking accounts steering or gaming this comment section? |
 | 2 Top comments | The 5 most-liked viewer comments: how old each account is, and whether a group wrote it or replies under it. The channel's own comments are shown apart. |
-| 3 The video and its sides | What the video says (Gemini watched the first 10 minutes), how all commenters split between its sides with example comments, what viewers ask, request or complain about, and which side new accounts take against established ones. A red "Pushed by new accounts" tag means a side passed the statistical test. |
+| 3 The video and its sides | What the video says and its message (Gemini watched the first 10 minutes); whether commenters go with it, against it or to another subject, and how many comments agree, argue or mock; what many accounts repeat, with a red "Flooded" tag when a talking point passed the flood test; how all commenters split between its sides with example comments; what viewers ask, request or complain about; and which side new accounts take against established ones. A red "Pushed by new accounts" tag means a side passed the statistical test. |
 | 4 Groups | Each group of accounts acting together: the Investigator's evidence, the Defense's innocent reading, and the ruling. |
 | 5 How they stand out | Every account is a dot. Closer to the centre = newer account; clockwise = order of first comment. A cluster of coloured dots near the centre = new accounts that showed up together. |
 | 6 Tone | Sentiment of group comments vs everyone else (ML model). |
@@ -58,6 +64,16 @@ Videos tested so far (good grader-task candidates once re-run on the deployed ap
 | CNN, Jensen Huang reinstated: `https://www.youtube.com/watch?v=hQiUMK-QDjU` | A promotion/scam ring: 20 new accounts praising two "trading coaches" in reply threads. Kept at 95%. No side pushed. |
 | CNN, ~700K Russian soldiers killed: `https://www.youtube.com/watch?v=4_RV_5-nZFg` | Opinion steering: new accounts post off-topic 19% vs 5% (p = 0.006); 4 accounts created within 21 minutes posted within 38 seconds. |
 | Fox News, Dems take control of Congress: `https://www.youtube.com/watch?v=gcR_uANqXFs` | Nothing found, correctly: both sides argue, new and established accounts split the same way. |
+
+Candidates screened with the statistics only (no Gemini run yet), 2026-11-30 and 12-01:
+
+| Video | What the statistics show |
+|---|---|
+| CNN, global stocks rattled by $2.5T sell-off: `https://www.youtube.com/watch?v=NVVvLGrrfnc` | Flood: 70 accounts, half of them years old, slipped the coin name "Groknavo" into ordinary-looking comments within 82 seconds. Only the flood check catches it. |
+| ABC, Tesla's flying Roadster: `https://www.youtube.com/watch?v=BYWy6SyJRZo` | Flood ("Grokvortex", 30 accounts in 5 minutes) next to real memes that repeat but aren't flooded ("flying cars before GTA 6"). Good for showing the difference. |
+| Fox Business, "Everyone needs to prepare themselves": `https://www.youtube.com/watch?v=xPx9FynCbHo` | Scam rings: 20 and 32 new accounts pushing "Jennifer Huns" in reply threads. |
+| "NEW EARNING APP TODAY": `https://www.youtube.com/watch?v=uXeNrZQF9zQ` | 90 new accounts with no uploads, all commenting within 22 minutes of the upload, praising a betting app. Many copy-paste groups. Hindi, Bengali and English. |
+| CNN, Netanyahu loses his majority: `https://www.youtube.com/watch?v=Lc_tz-za0U4` | Nothing: no group, no talking point. A clean control. |
 
 ## 3. What is left
 
@@ -88,7 +104,9 @@ Done on 2026-11-29; settings, commands and why are in the README's Deploy sectio
 - [ ] **Known sentiment errors** (`cardiffnlp/twitter-roberta-base-sentiment-latest`): misreads sarcasm, labels Chinese and other non-English comments neutral, labels promotional comments neutral. Try `cardiffnlp/twitter-xlm-roberta-base-sentiment` (multilingual) via `SENTIMENT_MODEL`; the seam is `classify` in `radar_mcp/sentiment.py`. Keep it fast: sentiment is the slowest step.
 - [x] **Offline eval** (`evals/`): a hand-labelled set (e.g. 200 comments from the cached videos) to measure sentiment accuracy and the Labeler's stance accuracy, plus the synthetic threads in `tests/synthetic.py` for group detection. This is what fills the README's "Offline eval" row.
 - [ ] Optional: replace the hand weights in `signals.py:score_group` with a trained model. Keep its contract (features in, score and signal contributions out).
-- [ ] Known limit to report: steering by old or bought accounts isn't caught (only new vs established is compared), and a ring spread thinly through a very busy thread isn't caught by account age alone.
+- [ ] Known limit to report: steering by old or bought accounts isn't caught by the sides test (only new vs established is compared); the flood check catches them only when they bunch in time or share words. A ring spread thinly through a very busy thread isn't caught by account age alone.
+- [ ] **Check the flood thresholds on the real group eval** (`evals/groups/`, Gigi's labelled set): how many coordinated and innocent groups have a flooded point (`features.flood_share`), and whether `FLOOD_P_VALUE` (1e-4), `MIN_FLOOD_LIFT` (5) and `POINT_SIMILARITY` (0.65) in `signals.py` need moving. Calibrated so far on about 15 cached sections only. The synthetic eval's AUC barely moved (0.765 to 0.761, scores are unchanged), but synthetic premiere chants now also become flood groups (the Defense should dismiss them).
+- [ ] Optional: an eval set for the Labeler's attitude (agree, disagree, mock, none), like the sentiment one.
 
 ### MCP server
 

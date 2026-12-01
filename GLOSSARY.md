@@ -27,14 +27,24 @@ _Avoid_: Fake account, bot (we can't know that)
 **Established account**:
 Any other account. A random sample of their comments is stance-labelled, as the baseline.
 
+**Message**:
+What the video wants viewers to believe or take away, in one sentence; for plain news, the main point it reports. From the Watcher.
+_Avoid_: Claim (a claim is one of several things the video says)
+
 **Side**:
 One position commenters take on what the video says (e.g. "The reinstatement is market manipulation"). Each video gets 2 to 4, from the Watcher.
+
+**Relation**:
+How a side stands to the video's message: with the video, against it, or elsewhere (a position on a different question). Off topic and promotion count as elsewhere; no side has none.
 
 **Stance**:
 The side one comment takes, or off topic, promotion, or no side.
 
 **Kind**:
 What one comment does besides taking a side: a question, a request to the creator, a complaint about the video itself, praise, a joke, or other. Given with its stance, to the same comments.
+
+**Attitude**:
+How one comment treats the video's message, whatever its side: agrees, disagrees, mocks it, or doesn't engage it. Given with its stance, to the same comments.
 
 **Creator**:
 The account that posted the video (on YouTube, its channel). Left out of stances, groups and top comments; the page shows its comments apart.
@@ -53,6 +63,17 @@ The new accounts pushing a pushed side, outside other groups. A candidate group 
 
 **Overall split**:
 The estimated share of all commenters taking each stance: new and established accounts' shares, weighted by how many of each commented.
+
+**Pivot**:
+A comment that rejects or mocks the video's message while pushing another subject ("not A, look at B").
+
+**Talking point**:
+Something at least 5 accounts say alike in one thread: nearly the same words, or the same word (a name, app, coin or slogan) written within a short stretch of time. Found over every comment, not only labelled ones. Real viewers repeat popular lines too, so a talking point alone means nothing.
+_Avoid_: Narrative, campaign
+
+**Flood**:
+A talking point whose accounts first said it far more bunched in time, or are far more often new accounts, than the thread as a whole (a statistical test). Its accounts outside other groups form a **flood group**, a candidate group the agents always review.
+_Avoid_: Spam wave, bot attack
 
 
 **Candidate group**:

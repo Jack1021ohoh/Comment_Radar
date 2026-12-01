@@ -153,3 +153,86 @@ def test_new_accounts_sharing_the_crowd_view_are_not_steering():
     result = find_groups(synthetic.VIDEO, all_comments, all_accounts, {}, corrupt_stances(all_comments), SIDES)
     assert result["stance"]["pushed"] == []
     assert not [g for g in result["groups"] if g["pattern"] == "steering"]
+
+
+# Talking points and floods
+
+def test_a_name_slipped_into_varied_comments_within_minutes_is_a_flood():
+    t = synthetic.thread(synthetic.organic_thread(300), synthetic.term_flood(20))
+    result = find_groups(t["video"], t["comments"], t["accounts"], {})
+    point = result["points"][0]
+    assert point["kind"] == "term" and point["terms"][0] == "Zorvex" and point["flood"]  # as people write it
+    assert point["n_accounts"] == 20 and point["timing"]["window_minutes"] == 5
+    assert "“Zorvex”" in point["why"][0]
+    flood = [g for g in result["groups"] if g["pattern"] == "flood"]
+    assert len(flood) == 1 and flood[0]["n_accounts"] == 20 and flood[0]["features"]["flood_point"] == point["id"]
+    assert flood[0]["features"]["flood_share"] == 1.0
+
+
+def test_a_line_real_viewers_repeat_over_days_is_a_point_but_not_a_flood():
+    t = synthetic.thread(synthetic.organic_thread(300), synthetic.meme_quote(8))
+    result = find_groups(t["video"], t["comments"], t["accounts"], {})
+    point = next(p for p in result["points"] if p["kind"] == "phrase")
+    assert point["n_accounts"] == 8 and not point["flood"] and point["why"] == []
+    assert not [g for g in result["groups"] if g["pattern"] == "flood"]
+
+
+def test_a_slogan_only_new_accounts_repeat_is_a_flood_even_when_spread_out():
+    t = synthetic.thread(synthetic.organic_thread(300), synthetic.young_phrase_flood(12))
+    point = find_groups(t["video"], t["comments"], t["accounts"], {})["points"][0]
+    assert point["kind"] == "phrase" and point["flood"] and point["young_share"] == 1.0 and point["timing"] is None
+    assert "under 180 days old" in point["why"][0]
+
+
+def test_an_organic_section_has_no_flood():
+    t = synthetic.thread(synthetic.organic_thread(300))
+    assert not [p for p in find_groups(t["video"], t["comments"], t["accounts"], {})["points"] if p["flood"]]
+
+
+SIDES_WITH_RELATIONS = [{"id": "S1", "label": "It is corrupt", "relation": "against_video"},
+                        {"id": "S2", "label": "It is fine", "relation": "with_video"},
+                        {"id": "S3", "label": "The other country lost more", "relation": "elsewhere"}]
+
+
+def test_alignment_says_how_the_comments_stand_to_the_video():
+    """New accounts (all labelled) mock the video and push another subject; a sample of established ones agree."""
+    t = synthetic.thread(synthetic.organic_thread(300), synthetic.steering_wave(15))
+    wave = [c for c in t["comments"] if c["id"].startswith("wave")]
+    sampled = [c for c in t["comments"] if c["id"].startswith("org")][::10]
+    stances = {c["id"]: "S3" for c in wave} | {c["id"]: "S2" for c in sampled}
+    attitudes = {c["id"]: "mock" for c in wave} | {c["id"]: "agree" for c in sampled}
+    result = find_groups(t["video"], t["comments"], t["accounts"], {}, stances, SIDES_WITH_RELATIONS, None, attitudes)
+    a = result["alignment"]
+    rel = {r["relation"]: r["share"] for r in a["relations"]}
+    assert rel["with_video"] == round(300 / 315, 3) and rel["elsewhere"] == round(15 / 315, 3) and rel["against_video"] == 0.0
+    att = {r["attitude"]: r["share"] for r in a["attitude"]["rows"]}
+    assert att["mock"] == round(15 / 315, 3) and att["agree"] == round(300 / 315, 3)
+    assert a["pivot_share"] == round(15 / 315, 3)
+
+
+def test_points_take_the_side_of_their_labelled_comments():
+    t = synthetic.thread(synthetic.organic_thread(300), synthetic.young_phrase_flood(12))
+    stances = {c["id"]: "S3" for c in t["comments"] if c["id"].startswith("slogan")}
+    point = find_groups(t["video"], t["comments"], t["accounts"], {}, stances, SIDES_WITH_RELATIONS)["points"][0]
+    assert point["stance"] == "S3" and point["relation"] == "elsewhere" and point["stance_labelled"] == 12
+
+
+def test_old_briefs_without_relations_still_work():
+    t = synthetic.thread(synthetic.organic_thread(300), synthetic.steering_wave(15))
+    result = find_groups(t["video"], t["comments"], t["accounts"], {}, corrupt_stances(t["comments"]), SIDES)
+    assert result["alignment"] is None and result["stance"]["pushed"] == ["S1"]
+
+
+def test_many_people_answering_one_account_is_not_a_flood():
+    """A heated reply thread: 12 people answer @Truth101-o3b within 10 minutes, each in their own words."""
+    comments, accounts = synthetic.organic_thread(300)
+    top = comments[0]
+    for i in range(12):
+        aid = f"UC_reply_{i}"
+        accounts[aid] = {"id": aid, "created_at": "2015-01-01T00:00:00Z", "subscriber_count": 3, "video_count": 0,
+                         "view_count": 0, "country": None}
+        comments.append({"id": f"rep{i}", "thread_id": top["id"], "parent_id": top["id"], "author_id": aid, "author_name": "x",
+                         "text": f"@Truth101-o3b " + " ".join(synthetic.VOCAB[i * 5:i * 5 + 8]),
+                         "published_at": f"2026-11-01T20:{i:02d}:00Z", "like_count": 0})
+    points = find_groups(synthetic.VIDEO, comments, accounts, {})["points"]
+    assert not [p for p in points if p["flood"]]

@@ -277,6 +277,12 @@ details.method p { color: var(--ink-3); font-size: 14px; margin: 6px 0 0; }
 .voice-head span { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; }
 .voice small { display: block; color: var(--ink-3); font-size: 13px; margin: 2px 0 8px; }
 .voice .quotes blockquote { font-size: 15px; overflow-wrap: anywhere; }
+.voice.point { border-left: 3px solid var(--gc); padding-left: 14px; }
+.voice.point .voice-head span.subtle { font-weight: 400; font-size: 13px; }
+.voice.point .why { margin: 6px 0 4px; padding-left: 20px; color: var(--ink-2); font-size: 14px; }
+.voice.point p { margin: 4px 0 0; }
+.brief .message { font-size: 16px; }
+.follow { max-width: 760px; color: var(--ink-2); margin: 10px 0 0; }
 .side { padding: 14px 0; border-top: 1px solid var(--rule); }
 .side-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; margin-bottom: 8px; }
 .side-head b { font-size: 16px; }

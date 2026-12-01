@@ -7,12 +7,16 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-Pattern = Literal["opinion_steering", "promotion_reply_chain", "copy_paste_campaign", "coordinated_burst",
-                  "new_account_cluster", "unclear"]
+Pattern = Literal["opinion_steering", "talking_point_flood", "promotion_reply_chain", "copy_paste_campaign",
+                  "coordinated_burst", "new_account_cluster", "unclear"]
 Purpose = Literal["steer_opinion", "promote_or_scam", "harass", "boost_engagement", "unclear"]
 # What a comment does besides its side (radar_mcp/signals.KINDS). A plain string in StanceLabel, checked in code,
 # so one odd label doesn't fail a whole batch.
 KINDS = ("question", "request", "complaint", "praise", "joke", "other")
+# How a comment treats the video's message (radar_mcp/signals.ATTITUDES), whatever its side. Checked in code too.
+ATTITUDES = ("agree", "disagree", "mock", "none")
+# How a side stands to the video's message (radar_mcp/signals.RELATIONS).
+Relation = Literal["with_video", "against_video", "elsewhere"]
 
 
 class Finding(BaseModel):
@@ -46,12 +50,16 @@ class Side(BaseModel):
     id: str = Field(description='"S1", "S2", ... in order')
     label: str = Field(description="The position in at most 8 words, as a commenter would hold it")
     description: str = Field(description="One sentence: what a comment on this side says")
+    relation: Relation = Field(description="with_video: agrees with or repeats the video's message; against_video: "
+                                           "rejects or attacks it; elsewhere: a position on a different question")
 
 
 class VideoBrief(BaseModel):
     """What the video shows and says, and the sides its viewers take."""
 
     summary: str = Field(description="2 or 3 sentences: what the video shows and says")
+    message: str = Field(description="One sentence: what the video wants viewers to believe or take away. For plain "
+                                     "news, the main point it reports")
     claims: list[str] = Field(description="The video's 2 to 5 main claims or pieces of news")
     sides: list[Side] = Field(description="2 to 4 positions commenters take on the video's subject, together "
                                           "covering most opinions in the sample; not 'neutral' or 'off topic'")
@@ -61,6 +69,7 @@ class StanceLabel(BaseModel):
     n: int = Field(description="The comment's number in the list")
     stance: str = Field(description="A side id (S1, S2, ...), or off_topic, promotion or neutral")
     kind: str = Field(description="What the comment does: question, request, complaint, praise, joke or other")
+    attitude: str = Field(description="How it treats the video's message: agree, disagree, mock or none")
 
 
 class StanceLabels(BaseModel):

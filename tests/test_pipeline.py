@@ -27,9 +27,10 @@ class InProcess:
             return SimpleNamespace(is_error=True, content=[SimpleNamespace(text=str(e))], structured_content=None)
 
 
-BRIEF = {"summary": "A news report on a market story.", "claims": ["The board reversed itself."],
-         "sides": [{"id": "S1", "label": "It is corrupt", "description": "The deal is corrupt."},
-                   {"id": "S2", "label": "It is fine", "description": "The deal makes sense."}],
+BRIEF = {"summary": "A news report on a market story.", "message": "The board was right to reverse itself.",
+         "claims": ["The board reversed itself."],
+         "sides": [{"id": "S1", "label": "It is corrupt", "description": "The deal is corrupt.", "relation": "against_video"},
+                   {"id": "S2", "label": "It is fine", "description": "The deal makes sense.", "relation": "with_video"}],
          "source": "video", "watched_seconds": 600, "duration_seconds": 900}
 
 
@@ -43,10 +44,12 @@ def fake_watch(monkeypatch):
 
 
 def label(prompt: str) -> StanceLabels:
-    """The fake Labeler: S1 for comments that say "corrupt", neutral otherwise; a question if it asks one."""
+    """The fake Labeler: S1 for comments that say "corrupt" (they disagree with the video), neutral otherwise; a
+    question if it asks one."""
     lines = prompt.split("Comments:\n", 1)[1].splitlines()
     return StanceLabels(labels=[StanceLabel(n=int(l.split(".", 1)[0]), stance="S1" if "corrupt" in l.lower() else "neutral",
-                                            kind="question" if "?" in l else "Other")
+                                            kind="question" if "?" in l else "Other",
+                                            attitude="Disagree" if "corrupt" in l.lower() else "none")
                                 for l in lines if l.strip()])
 
 
@@ -242,3 +245,32 @@ def test_steering_group_is_investigated(monkeypatch):
     assert len(steering) == 1 and steering[0]["status"] == "kept"
     assert f"Investigator {steering[0]['id']}" in seen
     assert report["stats"]["by_agent"]["Watcher"]["input"] == 1000
+
+
+def test_flood_group_is_investigated_even_below_the_score(monkeypatch):
+    store._threads.clear()
+    store.put(synthetic.thread(synthetic.organic_thread(300), synthetic.term_flood(20)))
+    seen = fake_agents(monkeypatch, {})
+    report = asyncio.run(pipeline.analyze(URL, InProcess()))
+    store._threads.clear()
+    flood = [g for g in report["groups"] if g["pattern"] == "flood"]
+    assert len(flood) == 1 and flood[0]["score"] < pipeline.MIN_SCORE and flood[0]["status"] == "kept"
+    assert f"Investigator {flood[0]['id']}" in seen
+    point = report["points"][0]
+    assert point["flood"] and "comment_ids" not in point
+    assert sum(c["point"] == point["id"] for c in report["comments"]) == 20
+    assert report["alignment"]["relations"][0]["relation"] == "with_video"
+
+
+def test_attitudes_are_saved_and_searchable(monkeypatch):
+    store._threads.clear()
+    store.put(synthetic.thread(synthetic.organic_thread(300), synthetic.steering_wave(15)))
+    fake_agents(monkeypatch, {})
+    report = asyncio.run(pipeline.analyze(URL, InProcess()))
+    against = {r["relation"]: r["share"] for r in report["alignment"]["relations"]}["against_video"]
+    assert against > 0  # the wave says "corrupt": against the video's message
+    att = {r["attitude"]: r for r in report["alignment"]["attitude"]["rows"]}
+    assert att["disagree"]["labelled"] == 15  # "Disagree" from the model is read as disagree
+    found = asyncio.run(server.mcp.call_tool("search_comments", {"thread_id": "youtube:abcdefghijk", "attitude": "disagree"}))
+    assert '"matches":15' in found.content[0].text.replace(" ", "")
+    store._threads.clear()

@@ -1,9 +1,12 @@
 """One analysis of a comment section, from link to report.
 
     code        fetch_thread -> analyze_sentiment, and in parallel:
-    Watcher      Gemini watches the video (first WATCH_SECONDS): summary, claims, and the sides commenters take.
-    Labeler      labels the stance of every new account's comment and a random sample of the rest, in parallel batches.
-    code        save_stances -> find_groups (MCP tools): near-copies, reply rings, and sides new accounts push.
+    Watcher      Gemini watches the video (first WATCH_SECONDS): summary, its message, claims, and the sides
+                 commenters take, each with how it stands to the message (with it, against it, elsewhere).
+    Labeler      labels every new account's comment and a random sample of the rest, in parallel batches: its side,
+                 its kind, and its attitude to the video's message (agree, disagree, mock, none).
+    code        save_stances -> find_groups (MCP tools): near-copies, reply rings, sides new accounts push, and
+                 talking points many accounts repeat, flooded or not.
     Investigator one per candidate group, in parallel, each in a fresh context, with read-only MCP tools.
                  Makes the case that the group acts together (Finding).
     Defense      one per Finding, in parallel: the strongest innocent reading, and a verdict (Generator/Critic).
@@ -37,7 +40,7 @@ from agents.mcp import MCPServer, MCPServerStdio, create_static_tool_filter
 from . import prompts, remote
 from .guardrails import accusations, groups_not_people, scrub
 from .logs import save_run, setup as setup_logging
-from .schemas import KINDS, Defense, Finding, StanceLabels, Summary
+from .schemas import ATTITUDES, KINDS, Defense, Finding, StanceLabels, Summary
 from .video import watch
 
 log = setup_logging()
@@ -167,12 +170,14 @@ async def run_agent(agent: Agent, prompt: str, hooks: Usage, name: str):
                                              for k, v in output.model_dump().items()})
 
 
-async def label_stances(agent: Agent, brief: dict, comments: list[dict], hooks: Usage) -> tuple[dict[str, str], dict[str, str]]:
-    """(comment id -> stance, comment id -> kind), for the comments the Labeler could label. A failed batch is
-    skipped; a kind it doesn't know is dropped, not the comment's stance."""
+async def label_stances(agent: Agent, brief: dict, comments: list[dict], hooks: Usage
+                        ) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+    """(comment id -> stance, -> kind, -> attitude), for the comments the Labeler could label. A failed batch is
+    skipped; a kind or attitude it doesn't know is dropped, not the comment's stance."""
     sides = brief["sides"]
     allowed = {s["id"] for s in sides} | {"off_topic", "promotion", "neutral"}
-    head = (f"The video: {brief['summary']}\nSides:\n" + "\n".join(f"{s['id']}: {s['label']}. {s['description']}" for s in sides)
+    head = (f"The video: {brief['summary']}\nIts message: {brief.get('message') or brief['summary']}\nSides:\n"
+            + "\n".join(f"{s['id']}: {s['label']}. {s['description']}" for s in sides)
             + "\nOther labels: off_topic, promotion, neutral\n\nComments:\n")
     gate = asyncio.Semaphore(LABEL_CONCURRENCY)
 
@@ -187,8 +192,8 @@ async def label_stances(agent: Agent, brief: dict, comments: list[dict], hooks: 
                 out = (await Runner.run(agent.clone(name=f"Labeler {i}"), head + lines, hooks=hooks, max_turns=1)).final_output
             except Exception:
                 log.exception("labeling batch %d failed", i)
-                return {}, {}
-        labels, kinds = {}, {}
+                return {}, {}, {}
+        labels, kinds, attitudes = {}, {}, {}
         for lab in out.labels:
             if not 0 <= lab.n < len(batch):
                 continue
@@ -198,15 +203,19 @@ async def label_stances(agent: Agent, brief: dict, comments: list[dict], hooks: 
                 labels[batch[lab.n]["id"]] = stance
             if lab.kind.strip().lower() in KINDS:
                 kinds[batch[lab.n]["id"]] = lab.kind.strip().lower()
-        return labels, kinds
+            if lab.attitude.strip().lower() in ATTITUDES:
+                attitudes[batch[lab.n]["id"]] = lab.attitude.strip().lower()
+        return labels, kinds, attitudes
 
     batches = [comments[i:i + LABEL_BATCH] for i in range(0, len(comments), LABEL_BATCH)]
     stances: dict[str, str] = {}
     kinds: dict[str, str] = {}
-    for labels, batch_kinds in await asyncio.gather(*(one(i, b) for i, b in enumerate(batches))):
+    attitudes: dict[str, str] = {}
+    for labels, batch_kinds, batch_attitudes in await asyncio.gather(*(one(i, b) for i, b in enumerate(batches))):
         stances.update(labels)
         kinds.update(batch_kinds)
-    return stances, kinds
+        attitudes.update(batch_attitudes)
+    return stances, kinds, attitudes
 
 
 def clamp(x: float) -> float:
@@ -227,8 +236,18 @@ def verdict_of(groups: list[dict]) -> dict:
 
 
 # What the page draws, from report_data: the same keys in a preview and in the finished report.
-PAGE_KEYS = ("video", "comments", "accounts", "coverage", "brief", "stance", "kinds", "timeline", "sentiment",
-             "baseline", "sentiment_model", "settings")
+PAGE_KEYS = ("video", "comments", "accounts", "coverage", "brief", "stance", "kinds", "points", "alignment", "timeline",
+             "sentiment", "baseline", "sentiment_model", "settings")
+
+
+def to_investigate(group: dict) -> bool:
+    """A group the agents review: a strong enough signal score, or a flooded talking point (a test, not a score)."""
+    return group["score"] >= MIN_SCORE or group["pattern"] == "flood"
+
+
+def pick_candidates(groups: list[dict]) -> list[dict]:
+    """At most MAX_INVESTIGATED groups to review: flood groups first, then by score (groups come sorted by score)."""
+    return sorted((g for g in groups if to_investigate(g)), key=lambda g: g["pattern"] != "flood")[:MAX_INVESTIGATED]
 
 
 def no_events(event: dict) -> None:
@@ -299,27 +318,30 @@ async def analyze(url: str, server: MCPServer, emit=no_events, *, fresh: bool = 
             step("watch", "done", brief=brief)
             step("stance", "start", comments=len(sample["comments"]), new=sample["new_labelled"],
                  sampled=sample["established_sampled"])
-            stances, kinds = await label_stances(agents["labeler"], brief, sample["comments"], hooks)
+            stances, kinds, attitudes = await label_stances(agents["labeler"], brief, sample["comments"], hooks)
             saved = await call(server, "save_stances", {"thread_id": thread_id, "brief": brief, "stances": stances,
-                                                        "kinds": kinds})
+                                                        "kinds": kinds, "attitudes": attitudes})
             step("stance", "done", saved=saved)
 
         await asyncio.gather(read_tone(), read_sides())
 
         step("signals", "start")
         found = await call(server, "find_groups", {"thread_id": thread_id})
-        candidates = [g for g in found["groups"] if g["score"] >= MIN_SCORE][:MAX_INVESTIGATED]
-        step("signals", "done", groups=found["groups"], baseline=found["baseline"], stance=found.get("stance"))
+        candidates = pick_candidates(found["groups"])
+        step("signals", "done", groups=found["groups"], baseline=found["baseline"], stance=found.get("stance"),
+             points=found.get("points"))
         await preview("grouped", [g["id"] for g in candidates])
 
         overview = await call(server, "thread_overview", {"thread_id": thread_id})
-        brief_text = json.dumps({k: (overview.get("video_brief") or {}).get(k) for k in ("summary", "claims", "sides")},
+        brief_text = json.dumps({k: (overview.get("video_brief") or {}).get(k) for k in ("summary", "message", "claims", "sides")},
                                 ensure_ascii=False) if overview.get("video_brief") else "not available"
         context = (f"Thread: {thread_id}\nVideo: {thread['title']!r} by {thread['channel']}, "
                    f"premiere or livestream: {thread['was_live_or_premiere']}\n"
                    f"What the video says: {brief_text}\n"
                    f"Section baseline: {json.dumps(found['baseline'])}\n"
-                   f"Sides new accounts take vs established accounts: {json.dumps(found.get('stance'), ensure_ascii=False)}\n")
+                   f"Sides new accounts take vs established accounts: {json.dumps(found.get('stance'), ensure_ascii=False)}\n"
+                   f"How the comments stand to the video's message: {json.dumps(found.get('alignment'), ensure_ascii=False)}\n"
+                   f"Talking points many accounts repeat: {json.dumps(found.get('points'), ensure_ascii=False)}\n")
 
         async def review(group: dict) -> dict:
             gid = group["id"]
@@ -356,7 +378,7 @@ async def analyze(url: str, server: MCPServer, emit=no_events, *, fresh: bool = 
             elif "finding" in r:
                 status, confidence = "unreviewed", clamp(r["finding"]["confidence"])
             else:
-                status = "not_investigated" if g["score"] < MIN_SCORE or g["id"] not in reviews else "review_failed"
+                status = "review_failed" if g["id"] in reviews else "not_investigated"
                 confidence = None
             groups.append({**g, "finding": r.get("finding"), "defense": r.get("defense"), "status": status,
                            "confidence": confidence})
@@ -367,6 +389,7 @@ async def analyze(url: str, server: MCPServer, emit=no_events, *, fresh: bool = 
         try:
             brief = {"video": {k: data["video"][k] for k in ("title", "channel_title", "was_live_or_premiere", "comment_count")},
                      "what_the_video_says": data.get("brief"), "sides_new_accounts_take": data.get("stance"),
+                     "comments_vs_the_video": data.get("alignment"), "talking_points": brief_points(data.get("points")),
                      "what_comments_do": data.get("kinds"),
                      "comments_analyzed": len(data["comments"]), "coverage": data.get("coverage"), "baseline": data["baseline"], "sentiment": data["sentiment"],
                      "verdict": verdict, "groups": [{k: g[k] for k in ("id", "n_accounts", "n_comments", "score", "status",
@@ -404,6 +427,13 @@ async def analyze(url: str, server: MCPServer, emit=no_events, *, fresh: bool = 
 # --- Follow-up questions about a finished report ---
 
 
+def brief_points(points: list[dict] | None) -> list[dict]:
+    """Talking points for an agent's prompt: what they say and whether they were flooded, without the numbers'
+    plumbing (timing details stay in the report)."""
+    return [{k: p.get(k) for k in ("id", "kind", "terms", "example", "n_accounts", "n_comments", "span_minutes",
+                                   "young_share", "flood", "why", "stance", "relation", "attitude")} for p in points or []]
+
+
 def report_brief(report: dict) -> dict:
     """What the Analyst needs from a report, without the comment list (it searches that with a tool)."""
     v = report["video"]
@@ -412,6 +442,7 @@ def report_brief(report: dict) -> dict:
                   "was_live_or_premiere": v["was_live_or_premiere"], "comments_on_youtube": v["comment_count"]},
         "comments_analyzed": len(report["comments"]), "coverage": report.get("coverage"),
         "what_the_video_says": report.get("brief"), "sides_new_accounts_take": report.get("stance"),
+        "comments_vs_the_video": report.get("alignment"), "talking_points": brief_points(report.get("points")),
         "verdict": report["verdict"], "summary": report["summary"],
         "baseline": report["baseline"], "sentiment": report["sentiment"],
         "groups": [{"id": g["id"], "status": g["status"], "confidence": g["confidence"], "signal_score": g["score"],

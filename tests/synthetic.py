@@ -195,3 +195,37 @@ def newcomer_thread(n: int = 5, start: dt.datetime | None = None, seed: int = 13
                          "text": " ".join(rng.sample(VOCAB, 10)),
                          "published_at": _iso(start + dt.timedelta(minutes=rng.randint(2, 55))), "like_count": rng.randint(0, 4)})
     return comments, accounts
+
+
+def term_flood(n: int = 20, start: dt.datetime | None = None, seed: int = 21, term: str = "Zorvex") -> tuple[list[dict], dict[str, dict]]:
+    """A flood in disguise: accounts of every age write their own ordinary-looking comment, each slipping in the same
+    made-up coin name, all within three minutes. No two comments are near-copies."""
+    rng = random.Random(seed)
+    start = start or T0 + dt.timedelta(hours=20)
+    comments, accounts = [], {}
+    for i in range(n):
+        aid = f"UC_flood_{seed}_{i}"
+        accounts[aid] = _old_account(aid, rng) if i % 2 else {
+            "id": aid, "created_at": _iso(start - dt.timedelta(days=rng.randint(20, 170))), "subscriber_count": 0,
+            "video_count": 0, "view_count": 0, "country": None}
+        cid = f"flood{seed}_{i}"
+        comments.append({"id": cid, "thread_id": cid, "parent_id": None, "author_id": aid, "author_name": "x",
+                         "text": " ".join(rng.sample(VOCAB, 9)) + f" big day now that {term} is live " + " ".join(rng.sample(VOCAB, 3)),
+                         "published_at": _iso(start + dt.timedelta(seconds=rng.randint(0, 180))), "like_count": 0})
+    return comments, accounts
+
+
+def young_phrase_flood(n: int = 12, seed: int = 22) -> tuple[list[dict], dict[str, dict]]:
+    """New accounts posting one slogan in their own small variations, spread over two days: young, not bunched."""
+    rng = random.Random(seed)
+    tails = ["", "!", " 100%", " everyone knows it", " wake up", " share this"]
+    comments, accounts = [], {}
+    for i in range(n):
+        aid = f"UC_slogan_{seed}_{i}"
+        accounts[aid] = {"id": aid, "created_at": _iso(T0 - dt.timedelta(days=rng.randint(5, 150))), "subscriber_count": 0,
+                         "video_count": 0, "view_count": 0, "country": None}
+        cid = f"slogan{seed}_{i}"
+        comments.append({"id": cid, "thread_id": cid, "parent_id": None, "author_id": aid, "author_name": "x",
+                         "text": "The real story is the other country's losses, this report hides them" + rng.choice(tails),
+                         "published_at": _iso(T0 + dt.timedelta(minutes=rng.randint(0, 2880))), "like_count": 0})
+    return comments, accounts

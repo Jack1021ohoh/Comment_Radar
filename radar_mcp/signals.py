@@ -13,7 +13,13 @@ Pure functions over the fetched data, no network and no model calls, so they're 
        often (Fisher's exact test, Bonferroni-corrected p < STANCE_P_VALUE, at least MIN_STANCE_LIFT times as
        often) is "pushed". New accounts pushing it, outside other groups, that also act together (created within
        STEER_CREATED_WINDOW of each other, or first posting within STEER_POST_WINDOW) form a steering group.
-    4. Each group gets features and a score from `score_group`.
+    4. Talking points: what many accounts say alike, over every comment (not only the labelled ones). Either
+       nearly the same words (character n-gram cosine >= POINT_SIMILARITY), or the same word: a name, app, coin
+       or slogan that many accounts use in a far tighter stretch of time than the section comments in
+       (binomial test, Bonferroni-corrected p < FLOOD_P_VALUE). A talking point is "flooded" when its accounts
+       are far younger than the section's or bunch far tighter in time; flooded points become flood groups.
+       With stance labels, each point gets the side it takes and how that side stands to the video's message.
+    5. Each group gets features and a score from `score_group`.
 
 `score_group` is a hand-weighted baseline. It is the seam for a trained model: keep its input
 (the features dict) and output (score from 0 to 1, plus the signals that drove it) and the rest
@@ -27,6 +33,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import re
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 
 import numpy as np
@@ -57,6 +64,22 @@ OTHER_STANCES = ("off_topic", "promotion", "neutral")
 TESTED_OTHER = ("off_topic",)
 # What a comment does, besides its side: the Labeler gives each labelled comment one kind (agent/schemas.KINDS).
 KINDS = ("question", "request", "complaint", "praise", "joke", "other")
+# How a comment treats the video's message, whatever its side (agent/schemas.ATTITUDES).
+ATTITUDES = ("agree", "disagree", "mock", "none")
+# How a side stands to the video's message (agent/schemas.Relation). off_topic and promotion count as elsewhere.
+RELATIONS = ("with_video", "against_video", "elsewhere")
+# Talking points. Calibrated on cached sections: at 0.65 one line written a few ways ("flying cars before GTA 6",
+# "Stand with Ukraine") is one point; real crowds repeat such lines too, so repetition alone is never a flood.
+POINT_SIMILARITY = 0.65
+MIN_POINT_ACCOUNTS = 5
+TERM = re.compile(r"[^\W_][\w'’]{3,}")  # a word of at least 4 letters or digits
+MENTION = re.compile(r"@[\w.\-]+")
+FLOOD_WINDOWS = tuple(dt.timedelta(minutes=m) for m in (5, 15, 60))
+# Many terms and windows are tested per section, hence the strict p. A flood also needs the point's accounts to
+# bunch at least MIN_FLOOD_LIFT times tighter than the section: a huge section makes tiny differences "significant".
+FLOOD_P_VALUE = 1e-4
+MIN_FLOOD_LIFT = 5.0
+MAX_POINTS = 8
 
 # The baseline score: each feature is a share from 0 to 1, weighted by how much it says on its own.
 WEIGHTS = {
@@ -215,35 +238,220 @@ def stance_comparison(comments: list[dict], accounts: dict[str, dict], stances: 
             "_pushers": {r["stance"]: [a for a in new if stance_of[a] == r["stance"]] for r in rows if r["pushed"]}}
 
 
-def kind_split(comments: list[dict], accounts: dict[str, dict], kinds: dict[str, str]) -> dict:
-    """What comments do (ask, request, complain, praise, joke), as estimated shares of all comments. The unit is
-    the comment. New accounts' comments are labelled in full and the rest sampled, so each kind's share is the two
-    groups' shares weighted by how many comments each wrote."""
-    strata = {True: [0, Counter(), 0], False: [0, Counter(), 0]}  # young comment? -> [comments, kinds, labelled]
+def comment_split(comments: list[dict], accounts: dict[str, dict], labels: dict[str, str], keys: tuple[str, ...],
+                  name: str) -> dict:
+    """Estimated shares of all comments per label. The unit is the comment. New accounts' comments are labelled in
+    full and the rest sampled, so each label's share is the two groups' shares weighted by how many comments each
+    wrote. Each row is {name: label, "labelled": count, "share": estimate}."""
+    strata = {True: [0, Counter(), 0], False: [0, Counter(), 0]}  # young comment? -> [comments, labels, labelled]
     for c in comments:
         s = strata[is_young(accounts.get(c["author_id"]), parse_time(c.get("published_at")))]
         s[0] += 1
-        if kinds.get(c["id"]) in KINDS:
-            s[1][kinds[c["id"]]] += 1
+        if labels.get(c["id"]) in keys:
+            s[1][labels[c["id"]]] += 1
             s[2] += 1
     covered = sum(n for n, _, labelled in strata.values() if labelled)
-    rows = [{"kind": k, "labelled": sum(cnt[k] for _, cnt, _ in strata.values()),
+    rows = [{name: k, "labelled": sum(cnt[k] for _, cnt, _ in strata.values()),
              "share": round(sum(n * cnt[k] / labelled for n, cnt, labelled in strata.values() if labelled) / covered, 3)
-             if covered else 0.0} for k in KINDS]
+             if covered else 0.0} for k in keys]
     return {"unit": "comments", "comments": len(comments), "labelled": sum(s[2] for s in strata.values()), "rows": rows}
+
+
+def kind_split(comments: list[dict], accounts: dict[str, dict], kinds: dict[str, str]) -> dict:
+    """What comments do (ask, request, complain, praise, joke), as estimated shares of all comments."""
+    return comment_split(comments, accounts, kinds, KINDS, "kind")
+
+
+def relation_of(stance: str | None, sides: list[dict]) -> str | None:
+    """How a stance stands to the video's message: a side's relation, elsewhere for off_topic and promotion,
+    none for neutral. None when unknown (no stance, or a brief from before sides had relations)."""
+    if stance in ("off_topic", "promotion"):
+        return "elsewhere"
+    if stance == "neutral":
+        return "none"
+    rel = next((s.get("relation") for s in sides if s.get("id") == stance), None)
+    return rel if rel in RELATIONS else None
+
+
+def video_alignment(comments: list[dict], accounts: dict[str, dict], stance: dict | None, sides: list[dict],
+                    stances: dict[str, str], attitudes: dict[str, str]) -> dict | None:
+    """Does the section follow the video? Three estimates over every commenter or comment:
+    relations: commenters (each once, from the stance split) whose side goes with the video's message, against it,
+        elsewhere (another question, off topic, promotion) or nowhere (neutral). None if the sides have no relations.
+    attitude: comments that agree with the message, disagree, mock it, or don't engage it.
+    pivot_share: comments that reject or mock the message while pushing something else: "not A, look at B"."""
+    relations = None
+    if stance and sides and all(s.get("relation") in RELATIONS for s in sides):
+        shares: Counter = Counter()
+        members: dict[str, list[str]] = defaultdict(list)
+        for row in stance["rows"]:
+            rel = relation_of(row["stance"], sides) or "none"
+            shares[rel] += row["overall"]["share"]
+            members[rel].append(row["stance"])
+        relations = [{"relation": r, "share": round(shares[r], 3), "stances": members[r]} for r in RELATIONS + ("none",)]
+    attitude = comment_split(comments, accounts, attitudes, ATTITUDES, "attitude") if attitudes else None
+    pivot = None
+    both = {cid: a for cid, a in attitudes.items() if cid in stances}
+    if both and relations:
+        labels = {cid: "pivot" if a in ("disagree", "mock") and relation_of(stances[cid], sides) == "elsewhere" else "other"
+                  for cid, a in both.items()}
+        pivot = comment_split(comments, accounts, labels, ("pivot", "other"), "label")["rows"][0]["share"]
+    if relations is None and attitude is None:
+        return None
+    return {"relations": relations, "attitude": attitude, "pivot_share": pivot}
+
+
+def _bunching(first_uses: list[dt.datetime], section: list[dt.datetime]) -> dict | None:
+    """The window (of FLOOD_WINDOWS) where these accounts bunch most against the section: k of the n accounts
+    first used the point inside it, while the section wrote a share p0 of its comments there. The p-value is
+    P(at least k of n | each lands there with p0), not yet corrected. None if no window has MIN_POINT_ACCOUNTS
+    accounts bunched MIN_FLOOD_LIFT times tighter than the section."""
+    ts, n, total, best = sorted(first_uses), len(first_uses), len(section), None
+    for w in FLOOD_WINDOWS:
+        j = 0
+        for i in range(n):
+            while ts[i] - ts[j] > w:
+                j += 1
+            k = i - j + 1
+            if k < MIN_POINT_ACCOUNTS:
+                continue
+            p0 = max(1, bisect_right(section, ts[j] + w) - bisect_left(section, ts[j])) / total
+            if k / n / p0 < MIN_FLOOD_LIFT:
+                continue
+            p = float(binom.sf(k - 1, n, p0))
+            if best is None or p < best["p"]:
+                best = {"p": p, "accounts": k, "of": n, "window_minutes": int(w.total_seconds() // 60),
+                        "section_share": round(p0, 4), "start": ts[j]}
+    return best
+
+
+def talking_points(comments: list[dict], accounts: dict[str, dict], times: dict, S=None, rows: list[str] | None = None) -> list[dict]:
+    """What many accounts say alike, flooded or not. comments: the section without the creator. S: the cosine
+    matrix (sparse) of the long comments, whose ids are rows. Returns points without ids, floods first."""
+    section = sorted(t for t in times.values() if t)
+    by_id = {c["id"]: c for c in comments}
+    n_accounts = len({c["author_id"] for c in comments})
+    first_seen: dict[str, dt.datetime] = {}
+    for c in comments:
+        t = times[c["id"]]
+        if t and (c["author_id"] not in first_seen or t < first_seen[c["author_id"]]):
+            first_seen[c["author_id"]] = t
+    young_rate = max(MIN_YOUNG_RATE, sum(is_young(accounts.get(a), t) for a, t in first_seen.items()) / max(1, n_accounts))
+
+    def first_uses(ids) -> dict[str, dt.datetime]:
+        out: dict[str, dt.datetime] = {}
+        for cid in ids:
+            c, t = by_id[cid], times[cid]
+            if t and (c["author_id"] not in out or t < out[c["author_id"]]):
+                out[c["author_id"]] = t
+        return out
+
+    # Same words: comments linked at POINT_SIMILARITY, written by enough different accounts.
+    phrases = []
+    if S is not None and rows:
+        alike = _Groups()
+        for r, c, v in zip(S.row, S.col, S.data):
+            if r < c and v >= POINT_SIMILARITY:
+                alike.join(rows[r], rows[c])
+        for ids in alike.components():
+            if len({by_id[cid]["author_id"] for cid in ids}) >= MIN_POINT_ACCOUNTS:
+                phrases.append({"kind": "phrase", "terms": [], "ids": set(ids)})
+
+    # The same word: terms enough accounts use, bunched far tighter than the section. Each account counts once.
+    uses: dict[str, dict[str, dt.datetime]] = defaultdict(dict)
+    term_ids: dict[str, list[str]] = defaultdict(list)
+    capitals: Counter = Counter()  # comments that write the term with a capital: names, apps, coins
+    forms: dict[str, Counter] = defaultdict(Counter)  # how the term is written, to show it as people write it
+    for c in sorted(comments, key=lambda c: c.get("published_at") or ""):
+        if not times[c["id"]]:
+            continue
+        words = {}
+        # An @handle is who a reply answers: many people answering one person in a heated thread is not a flood.
+        for raw in TERM.findall(MENTION.sub(" ", c["text"])):
+            words[raw.lower()] = words.get(raw.lower(), False) or raw[0].isupper()
+            forms[raw.lower()][raw] += 1
+        for w, capital in words.items():
+            if not w.isdigit():
+                uses[w].setdefault(c["author_id"], times[c["id"]])
+                term_ids[w].append(c["id"])
+                capitals[w] += capital
+    candidates = {w: u for w, u in uses.items() if len(u) >= MIN_POINT_ACCOUNTS}
+    term_tests = len(candidates) * len(FLOOD_WINDOWS)
+    terms = []
+    for w, u in candidates.items():
+        b = _bunching(list(u.values()), section)
+        if b and b["p"] * term_tests < FLOOD_P_VALUE:
+            end = b["start"] + dt.timedelta(minutes=b["window_minutes"])
+            inside = {a for a, t in u.items() if b["start"] <= t <= end}
+            terms.append({"kind": "term", "terms": [w], "ids": {cid for cid in term_ids[w] if by_id[cid]["author_id"] in inside},
+                          "timing": {**b, "p": min(1.0, b["p"] * term_tests), "term": forms[w].most_common(1)[0][0]}})
+    # One flood shows up as several words ("who joined X today"): merge terms that share most accounts, then
+    # fold a term into a same-words point that holds most of its accounts.
+    # Strongest first; on a tie, the one most often written as a name, so a point is named "Zorvex", not "live".
+    terms.sort(key=lambda t: (t["timing"]["p"], -capitals[t["terms"][0]] / len(term_ids[t["terms"][0]])))
+    merged: list[dict] = []
+    for t in terms:
+        mine = {by_id[cid]["author_id"] for cid in t["ids"]}
+        home = next((m for m in merged + phrases
+                     if len(mine & {by_id[cid]["author_id"] for cid in m["ids"]}) >= 0.5 * len(mine)), None)
+        if home is None:
+            merged.append(t)
+        else:
+            home["terms"].append(t["terms"][0])
+            home["ids"] |= t["ids"] if home["kind"] == "term" else set()
+            home.setdefault("timing", t["timing"])
+
+    points = []
+    phrase_tests = max(1, len(phrases)) * (1 + len(FLOOD_WINDOWS))
+    for p in phrases + merged:
+        ids = sorted(p["ids"], key=lambda cid: by_id[cid].get("published_at") or "")
+        first = first_uses(ids)
+        n = len(first)
+        young = sum(is_young(accounts.get(a), t) for a, t in first.items())
+        why, flood = [], False
+        timing = p.get("timing")
+        if p["kind"] == "phrase" and timing is None:
+            b = _bunching(list(first.values()), section)
+            if b and b["p"] * phrase_tests < FLOOD_P_VALUE:
+                timing = {**b, "p": min(1.0, b["p"] * phrase_tests)}
+        if timing:
+            flood = True
+            who = (f"{timing['accounts']} of the {timing['of']} accounts that wrote “{timing['term']}” first wrote it"
+                   if timing.get("term") else f"{timing['accounts']} of the {timing['of']} accounts first said it")
+            why.append(f"{who} within {timing['window_minutes']} minutes, when the whole section wrote "
+                       f"{timing['section_share']:.1%} of its comments")
+        p_young = float(binom.sf(young - 1, n, young_rate)) * phrase_tests if young else 1.0
+        if young >= MIN_POINT_ACCOUNTS and p_young < FLOOD_P_VALUE:
+            flood = True
+            why.append(f"{young} of the {n} accounts were under {YOUNG_DAYS} days old, against {young_rate:.0%} of all commenters")
+        ts = [times[cid] for cid in ids if times[cid]]
+        points.append({
+            "kind": p["kind"], "terms": [forms[w].most_common(1)[0][0] for w in p["terms"]], "comment_ids": ids, "n_accounts": n, "n_comments": len(ids),
+            "example": by_id[ids[0]]["text"][:300], "first_at": by_id[ids[0]].get("published_at"),
+            "span_minutes": round((max(ts) - min(ts)).total_seconds() / 60, 1) if ts else None,
+            "young_share": round(young / n, 3) if n else 0.0, "section_young_share": round(young_rate, 3),
+            "no_upload_share": round(sum(1 for a in first if (accounts.get(a) or {}).get("video_count") == 0) / n, 3) if n else 0.0,
+            "timing": {k: v for k, v in timing.items() if k != "start"} if timing else None,
+            "p_young": round(min(1.0, p_young), 6), "flood": flood, "why": why,
+        })
+    points.sort(key=lambda p: (not p["flood"], -p["n_accounts"]))
+    return points[:MAX_POINTS]
 
 
 def find_groups(video: dict, comments: list[dict], accounts: dict[str, dict], sentiments: dict[str, str],
                 stances: dict[str, str] | None = None, sides: list[dict] | None = None,
-                comment_kinds: dict[str, str] | None = None) -> dict:
-    """Candidate groups, the thread's baseline rates, a timeline and sentiment by group membership.
+                comment_kinds: dict[str, str] | None = None, attitudes: dict[str, str] | None = None) -> dict:
+    """Candidate groups, talking points, the thread's baseline rates, a timeline and sentiment by group membership.
 
     video: fetch_video's dict. comments: fetch_comments' dicts. accounts: channel id -> fetch_channels' dict.
     sentiments: comment id -> label. stances: comment id -> stance label (S1.., off_topic, promotion, neutral),
     for the comments that were labelled; sides: the video's sides, [{"id": "S1", "label": ...}].
     comment_kinds: comment id -> question, request, complaint, praise, joke or other, for the same comments.
+    attitudes: comment id -> agree, disagree, mock or none (toward the video's message), for the same comments.
     """
     stances = stances or {}
+    attitudes = attitudes or {}
+    sides = sides or []
     creator = video.get("channel_id")
     comments = [c for c in comments if c.get("author_id") and c["author_id"] != creator]
     times = {c["id"]: parse_time(c.get("published_at")) for c in comments}
@@ -259,7 +467,7 @@ def find_groups(video: dict, comments: list[dict], accounts: dict[str, dict], se
     texts = [normalize(c["text"]) for c in comments]
     long_ix = [i for i, t in enumerate(texts) if len(t) >= MIN_TEXT_CHARS]
     sim_of: dict[str, int] = {}  # comment id -> row in X
-    X = None
+    X = S = None
     if len(long_ix) >= 2:
         X = TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), sublinear_tf=True).fit_transform(
             [texts[i] for i in long_ix])
@@ -291,8 +499,20 @@ def find_groups(video: dict, comments: list[dict], accounts: dict[str, dict], se
                         link(thread[i]["author_id"], thread[k]["author_id"], "reply_chain")
 
     # 3. Stances new accounts push
-    stance = stance_comparison(comments, accounts, stances, sides or []) if stances else None
+    stance = stance_comparison(comments, accounts, stances, sides) if stances else None
     pushed = set(stance["pushed"]) if stance else set()
+
+    # 4. Talking points, with the side each takes (from its labelled comments) and how that side stands to the video
+    points = talking_points(comments, accounts, times, S, [comments[i]["id"] for i in long_ix] if S is not None else None)
+    for i, p in enumerate(points, 1):
+        p["id"] = f"P{i}"
+        said = Counter(stances[cid] for cid in p["comment_ids"] if cid in stances)
+        p["stance"] = said.most_common(1)[0][0] if said else None
+        p["stance_labelled"] = sum(said.values())
+        p["relation"] = relation_of(p["stance"], sides)
+        felt = Counter(attitudes[cid] for cid in p["comment_ids"] if cid in attitudes)
+        p["attitude"] = felt.most_common(1)[0][0] if felt else None
+    flooded = {cid for p in points if p["flood"] for cid in p["comment_ids"]}
 
     # 2-4. Groups and their features
     by_author: dict[str, list[dict]] = defaultdict(list)
@@ -312,10 +532,22 @@ def find_groups(video: dict, comments: list[dict], accounts: dict[str, dict], se
                 if ((created[a] and created[b] and abs(created[a] - created[b]) <= STEER_CREATED_WINDOW) or
                         (first_post[a] and first_post[b] and abs(first_post[a] - first_post[b]) <= STEER_POST_WINDOW)):
                     together.join(a, b)
-        components += [(members, key) for members in together.components() if len(members) >= MIN_GROUP]
+        components += [(members, ("steering", key)) for members in together.components() if len(members) >= MIN_GROUP]
+    # Flooded talking points: their accounts that no other group holds are a flood group, with only these comments.
+    taken = {a for m, _ in components for a in m}
+    for p in points:
+        if p["flood"]:
+            free = {c["author_id"] for c in comments if c["id"] in set(p["comment_ids"])} - taken
+            if len(free) >= MIN_GROUP:
+                components.append((free, ("flood", p["id"])))
+                taken |= free
     groups = []
-    for members, steering in components:
-        cs = sorted((c for m in members for c in by_author[m] if not steering or stances.get(c["id"]) == steering),
+    for members, why in components:
+        kind, key = why or (None, None)
+        steering = key if kind == "steering" else None
+        point = next((p for p in points if p["id"] == key), None) if kind == "flood" else None
+        cs = sorted((c for m in members for c in by_author[m]
+                     if (not steering or stances.get(c["id"]) == steering) and (not point or c["id"] in set(point["comment_ids"]))),
                     key=lambda c: c.get("published_at") or "")
         ts = [times[c["id"]] for c in cs if times[c["id"]]]
         accs = [accounts.get(m) for m in members]
@@ -350,6 +582,8 @@ def find_groups(video: dict, comments: list[dict], accounts: dict[str, dict], se
             "stance_push": round(sum(stances.get(c["id"]) in pushed for c in labelled) / len(labelled), 3) if labelled else 0.0,
             "main_sentiment": main_sentiment,
             "steering_stance": steering,
+            "flood_point": point["id"] if point else None,
+            "flood_share": round(sum(c["id"] in flooded for c in cs) / len(cs), 3),
             "no_upload_share": round(sum(1 for a in accs if a and a.get("video_count") == 0) / len(members), 3),
             "span_minutes": round((max(ts) - min(ts)).total_seconds() / 60, 1) if ts else None,
             "links": dict(kinds),
@@ -358,6 +592,7 @@ def find_groups(video: dict, comments: list[dict], accounts: dict[str, dict], se
         for s in signals:
             s["text"] = describe(s, features)
         pattern = ("steering" if steering else
+                   "flood" if point else
                    "reply_chain" if kinds["reply_chain"] > kinds["similar_text"] else
                    "copy_paste" if kinds["similar_text"] else "mixed")
         groups.append({
@@ -375,7 +610,8 @@ def find_groups(video: dict, comments: list[dict], accounts: dict[str, dict], se
             "stances": dict(Counter(stances[c["id"]] for c in labelled)),
         })
     groups.sort(key=lambda g: (g["score"], g["n_accounts"]), reverse=True)
-    groups = groups[:MAX_GROUPS]
+    # Flood groups are always kept: they come from a test, not only a score.
+    groups = groups[:MAX_GROUPS] + [g for g in groups[MAX_GROUPS:] if g["pattern"] == "flood"]
     for i, g in enumerate(groups, 1):
         g["id"] = f"G{i}"
 
@@ -399,6 +635,8 @@ def find_groups(video: dict, comments: list[dict], accounts: dict[str, dict], se
         "baseline": baseline,
         "stance": stance,
         "kinds": kind_split(comments, accounts, comment_kinds) if comment_kinds else None,
+        "points": points,
+        "alignment": video_alignment(comments, accounts, stance, sides, stances, attitudes),
         "timeline": timeline(comments, times, groups),
         "sentiment": {
             "all": distribution_of([sentiments.get(c["id"]) for c in comments if sentiments.get(c["id"])]),
@@ -411,7 +649,10 @@ def find_groups(video: dict, comments: list[dict], accounts: dict[str, dict], se
                      "created_window_days": CREATED_WINDOW_DAYS, "min_group": MIN_GROUP, "weights": WEIGHTS,
                      "stance_p_value": STANCE_P_VALUE, "min_stance_lift": MIN_STANCE_LIFT,
                      "steer_created_window_hours": STEER_CREATED_WINDOW.total_seconds() / 3600,
-                     "steer_post_window_minutes": STEER_POST_WINDOW.total_seconds() / 60},
+                     "steer_post_window_minutes": STEER_POST_WINDOW.total_seconds() / 60,
+                     "point_similarity": POINT_SIMILARITY, "min_point_accounts": MIN_POINT_ACCOUNTS,
+                     "flood_p_value": FLOOD_P_VALUE, "min_flood_lift": MIN_FLOOD_LIFT,
+                     "flood_windows_minutes": [int(w.total_seconds() // 60) for w in FLOOD_WINDOWS]},
     }
 
 

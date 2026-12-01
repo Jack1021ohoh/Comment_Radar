@@ -105,6 +105,7 @@ def _comment_view(c: dict, thread: dict) -> dict:
         "sentiment": (thread.get("sentiment") or {}).get(c["id"]),
         "stance": (thread.get("stances") or {}).get(c["id"]),
         "kind": (thread.get("kinds") or {}).get(c["id"]),
+        "attitude": (thread.get("attitudes") or {}).get(c["id"]),
         "text": c["text"][:MAX_TEXT],
     }
 
@@ -139,6 +140,13 @@ def _group_summary(g: dict, thread: dict) -> dict:
         "sentiment": g["sentiment"],
         "sample_comments": [by_id[cid]["text"][:200] for cid in g["comment_ids"][:3]],
     }
+
+
+def _point_summary(p: dict) -> dict:
+    """A talking point without its comment ids: what agents and the Reporter see."""
+    return {k: p.get(k) for k in ("id", "kind", "terms", "example", "n_accounts", "n_comments", "span_minutes", "young_share",
+                                  "section_young_share", "no_upload_share", "flood", "why", "stance", "stance_labelled",
+                                  "relation", "attitude")}
 
 
 @mcp.tool()
@@ -221,20 +229,26 @@ def stance_sample(thread_id: str, sample_size: int = STANCE_SAMPLE) -> dict:
 
 
 @mcp.tool()
-def save_stances(thread_id: str, brief: dict, stances: dict[str, str], kinds: dict[str, str] | None = None) -> dict:
-    """Store what the video says and each labelled comment's stance and kind, for find_groups.
-    brief: {"summary", "claims": [...], "sides": [{"id": "S1", "label", "description"}], "source"}.
+def save_stances(thread_id: str, brief: dict, stances: dict[str, str], kinds: dict[str, str] | None = None,
+                 attitudes: dict[str, str] | None = None) -> dict:
+    """Store what the video says and each labelled comment's stance, kind and attitude, for find_groups.
+    brief: {"summary", "message", "claims": [...], "sides": [{"id": "S1", "label", "description", "relation"}], "source"}.
+    A side's relation to the video's message: with_video, against_video or elsewhere.
     stances: comment id -> a side id, or off_topic, promotion or neutral.
-    kinds: comment id -> question, request, complaint, praise, joke or other."""
+    kinds: comment id -> question, request, complaint, praise, joke or other.
+    attitudes: comment id -> agree, disagree, mock or none (how it treats the video's message)."""
     thread = _thread(thread_id)
-    sides = [s for s in brief.get("sides") or [] if isinstance(s, dict) and s.get("id")]
+    sides = [{**s, "relation": s.get("relation") if s.get("relation") in signals.RELATIONS else None}
+             for s in brief.get("sides") or [] if isinstance(s, dict) and s.get("id")]
     allowed = {s["id"] for s in sides} | set(STANCES)
     known = {c["id"] for c in thread["comments"]}
     clean = {cid: s for cid, s in stances.items() if cid in known and s in allowed}
     clean_kinds = {cid: k for cid, k in (kinds or {}).items() if cid in known and k in signals.KINDS}
-    store.update(thread_id, brief={**brief, "sides": sides}, stances=clean, kinds=clean_kinds)
+    clean_attitudes = {cid: a for cid, a in (attitudes or {}).items() if cid in known and a in signals.ATTITUDES}
+    store.update(thread_id, brief={**brief, "sides": sides}, stances=clean, kinds=clean_kinds, attitudes=clean_attitudes)
     return {"thread_id": thread_id, "saved": len(clean), "dropped": len(stances) - len(clean),
-            "by_stance": dict(Counter(clean.values())), "by_kind": dict(Counter(clean_kinds.values()))}
+            "by_stance": dict(Counter(clean.values())), "by_kind": dict(Counter(clean_kinds.values())),
+            "by_attitude": dict(Counter(clean_attitudes.values()))}
 
 
 def _as_json(value) -> str:
@@ -244,12 +258,14 @@ def _as_json(value) -> str:
 @mcp.tool()
 async def find_groups(thread_id: str) -> dict:
     """Find candidate groups of accounts that act together (near-copy comments, young accounts replying
-    together, new accounts pushing one side) and score each from 0 to 1. Run analyze_sentiment first so
-    groups carry sentiment, and save_stances for the opinion-steering check."""
+    together, new accounts pushing one side, a flooded talking point) and score each from 0 to 1. Also returns
+    the talking points (what many accounts say alike, and whether it was flooded) and how the comments stand to
+    the video's message. Run analyze_sentiment first so groups carry sentiment, and save_stances for the sides."""
     thread = _thread(thread_id)
     result = await asyncio.to_thread(signals.find_groups, thread["video"], thread["comments"], thread["accounts"],
                                      thread.get("sentiment") or {}, thread.get("stances") or {},
-                                     (thread.get("brief") or {}).get("sides") or [], thread.get("kinds") or {})
+                                     (thread.get("brief") or {}).get("sides") or [], thread.get("kinds") or {},
+                                     thread.get("attitudes") or {})
     # Rewrite the cached file only when the groups changed: a repeat analysis of a cached video gives the same
     # result, and a cache that deletes files by their last write (as a Cloud Storage bucket with an age rule
     # does) would otherwise keep YouTube data past its 30 days.
@@ -261,14 +277,18 @@ async def find_groups(thread_id: str) -> dict:
         "baseline": result["baseline"],
         "sentiment": result["sentiment"],
         "stance": result["stance"],
+        "points": [_point_summary(p) for p in result["points"]],
+        "alignment": result["alignment"],
     }
 
 
 @mcp.tool()
 def thread_overview(thread_id: str) -> dict:
-    """The video's facts, what the video says (summary, claims, the sides commenters take), the whole comment
-    section's baseline rates, and which side new accounts take against established ones. Use it to judge whether
-    a group's signals are unusual here: e.g. if 40% of all commenters have young accounts, a young group means less."""
+    """The video's facts, what the video says (summary, its message, claims, the sides commenters take and how each
+    stands to the message), the whole comment section's baseline rates, which side new accounts take against
+    established ones, how the comments stand to the video's message (alignment), and the talking points many
+    accounts repeat, flooded or not. Use it to judge whether a group's signals are unusual here: e.g. if 40% of
+    all commenters have young accounts, a young group means less."""
     thread = _thread(thread_id)
     v = thread["video"]
     analysis = thread.get("analysis") or {}
@@ -289,6 +309,8 @@ def thread_overview(thread_id: str) -> dict:
         "baseline": analysis.get("baseline"),
         "sentiment": analysis.get("sentiment"),
         "stance": analysis.get("stance"),
+        "alignment": analysis.get("alignment"),
+        "talking_points": [_point_summary(p) for p in analysis.get("points") or []],
         "groups": [{"id": g["id"], "score": g["score"], "accounts": g["n_accounts"]} for g in analysis.get("groups", [])],
     }
 
@@ -296,7 +318,8 @@ def thread_overview(thread_id: str) -> dict:
 @mcp.tool()
 def get_group(thread_id: str, group_id: str) -> dict:
     """One candidate group in full: every signal with its value, each account's public profile facts,
-    and every comment the group wrote here (time, text, sentiment, which reply thread)."""
+    every comment the group wrote here (time, text, sentiment, stance, attitude, which reply thread), and for a
+    flood group the talking point it flooded."""
     thread = _thread(thread_id)
     groups = {g["id"]: g for g in (thread.get("analysis") or {}).get("groups", [])}
     if group_id not in groups:
@@ -312,6 +335,8 @@ def get_group(thread_id: str, group_id: str) -> dict:
         "features": g["features"],
         "accounts": [_account_view(m, masks[m], thread) for m in g["accounts"]],
         "comments": [_comment_view(by_id[cid], thread) for cid in g["comment_ids"]],
+        "talking_point": next((_point_summary(p) for p in (thread.get("analysis") or {}).get("points") or []
+                               if p["id"] == g["features"].get("flood_point")), None),
     }
 
 
@@ -328,18 +353,24 @@ def get_account(thread_id: str, account: str) -> dict:
 
 @mcp.tool()
 def search_comments(thread_id: str, query: str = "", sentiment: str = "", group: str = "", replies_only: bool = False,
-                    stance: str = "", kind: str = "", limit: int = 20) -> dict:
+                    stance: str = "", kind: str = "", attitude: str = "", point: str = "", limit: int = 20) -> dict:
     """Find and count comments in the thread. query: words that must all appear (any case); empty matches every comment.
     sentiment: negative, neutral or positive. group: a group id like G1, "any" for comments in any group, or "none" for
     comments outside every group. stance: a side id like S1, or off_topic, promotion, neutral (only labelled comments
     have one: new accounts' and a sample of the rest). kind: question, request, complaint, praise, joke or other
-    (the same labelled comments). Returns the number of matches, their split by sentiment, stance and group, and up
-    to limit (at most 50) matching comments, oldest first."""
+    (the same labelled comments). attitude: agree, disagree, mock or none, toward the video's message (the same
+    labelled comments). point: a talking point id like P1. Returns the number of matches, their split by sentiment,
+    stance, attitude and group, and up to limit (at most 50) matching comments, oldest first."""
     thread = _thread(thread_id)
     group_of = {cid: g["id"] for g in (thread.get("analysis") or {}).get("groups", []) for cid in g["comment_ids"]}
     labels = thread.get("sentiment") or {}
     stances = thread.get("stances") or {}
     kinds = thread.get("kinds") or {}
+    attitudes = thread.get("attitudes") or {}
+    in_point = {cid for p in (thread.get("analysis") or {}).get("points") or [] if p["id"] == point.upper()
+                for cid in p["comment_ids"]}
+    if point and not in_point:
+        raise ToolError(f"No talking point {point!r} in {thread_id}.")
     words = [w.lower() for w in query.split()]
     hits = []
     for c in sorted(thread["comments"], key=lambda c: c.get("published_at") or ""):
@@ -356,12 +387,17 @@ def search_comments(thread_id: str, query: str = "", sentiment: str = "", group:
             continue
         if kind and kinds.get(c["id"]) != kind.lower():
             continue
+        if attitude and attitudes.get(c["id"]) != attitude.lower():
+            continue
+        if point and c["id"] not in in_point:
+            continue
         hits.append((c, g))
     return {
         "matches": len(hits),
         "of_comments": len(thread["comments"]),
         "by_sentiment": dict(Counter(labels.get(c["id"], "unknown") for c, _ in hits)),
         "by_stance": dict(Counter(stances.get(c["id"], "unlabelled") for c, _ in hits)),
+        "by_attitude": dict(Counter(attitudes.get(c["id"], "unlabelled") for c, _ in hits)),
         "by_group": dict(Counter(g or "none" for _, g in hits)),
         "comments": [{**_comment_view(c, thread), "group": g} for c, g in hits[:max(1, min(limit, 50))]],
     }
@@ -374,11 +410,13 @@ def report_data(thread_id: str) -> dict:
     thread = _thread(thread_id)
     analysis = thread.get("analysis") or {}
     group_of = {cid: g["id"] for g in analysis.get("groups", []) for cid in g["comment_ids"]}
+    point_of = {cid: p["id"] for p in analysis.get("points") or [] for cid in p["comment_ids"]}
     comments = []
     for c in sorted(thread["comments"], key=lambda c: c.get("published_at") or ""):
         view = _comment_view(c, thread)
         view["text"] = c["text"][:2000]
         view["group"] = group_of.get(c["id"])
+        view["point"] = point_of.get(c["id"])
         comments.append(view)
     masks = _masks(thread)
     group_of_account = {a: g["id"] for g in analysis.get("groups", []) for a in g["accounts"]}
@@ -398,6 +436,8 @@ def report_data(thread_id: str) -> dict:
         "brief": thread.get("brief"),
         "stance": analysis.get("stance"),
         "kinds": analysis.get("kinds"),
+        "points": [{k: v for k, v in p.items() if k != "comment_ids"} for p in analysis.get("points") or []],
+        "alignment": analysis.get("alignment"),
         "sentiment_model": thread.get("sentiment_model"),
         "comments": comments,
         "accounts": accounts,
