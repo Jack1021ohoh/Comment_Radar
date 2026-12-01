@@ -2,19 +2,19 @@
 
 Paste a YouTube video link. Comment Radar **watches the video**, reads every comment and the commenters' public profiles, and checks whether **new, fake-looking accounts steer the discussion**: whether they push one side of the story far more than established commenters do, or act together (copy-paste campaigns, promotion reply chains, bursts of brand-new accounts). An Investigator agent and a Defense agent argue each case before it reports. Every comment also gets a sentiment label from a machine-learning model, so you can see whether the groups sound different from everyone else.
 
-It reports groups with evidence, never single people: accounts appear only as masked ids.
+It also works as a plain summary of a comment section for anyone: how commenters split on the video's subject, what the most-liked comments are and who wrote them, and the overall tone. It reports groups with evidence, never single people: accounts appear only as masked ids.
 
 **Live app:** https://comment-radar-356172035728.us-central1.run.app (sign in with a Columbia account; see [Deploy](#deploy) for why).
 
 ## Try it
 
-> TODO: fill in once the demo videos are chosen and cached.
+> TODO: fill in once the demo videos are chosen.
 
 1. **A comment section with a promotion ring.** Paste `TODO`. You should see: "Coordinated activity found", a group of young accounts praising one "advisor" in a reply thread within minutes, and the group's comments far more positive than everyone else's.
 2. **An ordinary livestream.** Paste `TODO`. Comments arrive in a burst, but no group holds up: the Defense points to the livestream, and the verdict is "No clear coordination found".
 3. **TODO third task.**
 
-A first run takes about 2.5 minutes on the live app and 100k to 160k Gemini tokens (most of it watching the video). A video analyzed before comes back instantly while the app keeps running, so the videos above are analyzed once after each deploy.
+A first run takes about 2.5 minutes on the live app and 100k to 160k Gemini tokens (most of it watching the video); the page fills in as each step finishes. Every analysis on the live app runs in full, a repeat of the same link included: it fetches the comments again, watches the video and runs every agent, so what you see is the system running, never a saved result.
 
 ## How it works
 
@@ -33,13 +33,29 @@ link ─► radar-mcp: fetch comments + profiles ─┬─► sentiment model �
 
 1. **radar-mcp** reads the comment section from the YouTube Data API as whole reply threads (a comment and every reply under it), newest first, up to 3,000 comments, plus each commenter's channel (creation date, uploads, subscribers). See [How much of a section it reads](#how-much-of-a-section-it-reads).
 2. A **sentiment model** (`cardiffnlp/twitter-roberta-base-sentiment-latest`, on CPU) labels every comment negative, neutral or positive.
-3. **Watcher**: Gemini watches the first 10 minutes of the video (low resolution, about 55k tokens at most) and writes what it says and the 2 to 4 **sides** commenters take on it. **Labelers** (Gemini flash-lite, in parallel batches) give a stance to every comment by a new account (under 180 days old) and to a random sample of 600 other comments. Code then compares new and established accounts side by side: a side new accounts take far more often (Fisher's exact test, p < 0.01 after a Bonferroni correction, at least 1.5× as often) is **pushed**, and the new accounts pushing it become a candidate group.
+3. **Watcher**: Gemini watches the first 10 minutes of the video (low resolution, about 55k tokens at most) and writes what it says and the 2 to 4 **sides** commenters take on it. **Labelers** (Gemini flash-lite, in parallel batches) give a stance to every comment by a new account (under 180 days old) and to a random sample of 600 other comments, and a **kind**: a question, a request to the creator, a complaint about the video itself, praise, a joke, or none of these. Code then compares new and established accounts side by side: a side new accounts take far more often (Fisher's exact test, p < 0.01 after a Bonferroni correction, at least 1.5× as often) is **pushed**, and the new accounts pushing it become a candidate group.
 4. **Signals** link two accounts when their comments are near-copies, or when young accounts crowd a stretch of one reply thread more than chance allows (a binomial test against the section's own rate of young accounts, p < 0.001). Linked accounts form candidate groups, each scored from 0 to 1.
-5. For each strong candidate, an **Investigator** makes the case with the MCP tools, then a **Defense** looks for the innocent explanation (a premiere, a fan community, a popular phrase) and keeps, downgrades or dismisses it.
-6. Code decides the verdict from their structured outputs; a **Reporter** writes the headline.
+5. For each strong candidate, an **Investigator** makes the case with the MCP tools, then a **Defense** looks for the innocent explanation (a premiere, a fan community, a popular phrase) and keeps, downgrades or dismisses it. For a promotion or scam ring the Investigator also writes a plain warning for viewers (what the pitch is, what not to do).
+6. Code decides the verdict from their structured outputs; a **Reporter** writes the headline and suggests 3 follow-up questions for this video.
 7. **Ask the radar**: follow-up questions in any language. An Analyst agent answers with the same MCP tools (it can search and count comments), so answers carry numbers from the data.
 
 On Cloud Run this is two services: the app (the page, the order of steps, every Gemini call) and radar-mcp (YouTube, the data, the sentiment model, the statistics). They talk only over MCP. See [Deploy](#deploy).
+
+## What the page shows
+
+The report reads top to bottom, plain answers first and the evidence under them:
+
+- **At a glance**: a few plain sentences (any groups, with the viewer warning for a scam ring; how commenters split; what viewers ask or complain about; the tone; whether groups wrote or reply under the top comments). Code writes them from the report's numbers, not a model, so they always match the sections below.
+- **1. Verdict**: whether accounts acted together, and the Reporter's headline.
+- **2. Top comments**: the 5 most-liked viewer comments, each with its account's age and a warning when a group that held up wrote it or replies under it. The channel's own comments are shown apart: its most-liked one (often the pinned one; the YouTube API doesn't say which is pinned) and a count of its replies.
+- **3. Sides**: what the video says; how all commenters split between its sides, with the most-liked comments for each (never from a group that held up); what else comes up (shares of questions, requests, complaints, praise and jokes, with examples); and whether new accounts take a side far more often than established ones.
+- **4–7. Groups, Accounts, Tone, Timing**: the evidence for each group, every account as a dot, sentiment, and when comments arrived.
+- **8. Ask**: follow-up questions, with the Reporter's suggestions for this video.
+
+The statistics behind each section (tests, thresholds, how a share is estimated) fold away under **How we measured this**.
+
+- **Results as they're ready.** The pipeline sends the page a `preview` after the comments are fetched (top comments and the comment list appear) and again after the groups are found (sides, tone, timing, the plot). The verdict and the reviewed groups come last. Sections still waiting say what they wait for.
+- **Sharing.** The address bar becomes a link that analyzes that video (`/?url=<video link>`); it opens for Columbia accounts only, and on the live app it runs a fresh analysis. **Save as PDF** prints the report with a print layout: light colours, the date the comments were fetched, the method notes open, and without the comment list, the chat or the controls. A PDF can go to anyone.
 
 ## How much of a section it reads
 
@@ -51,7 +67,7 @@ The unit is the **reply thread**, not the comment. Rings that bait viewers live 
 
 When a thread is busy, young accounts appear in it by chance. The radar tests each stretch of replies between two young accounts: if young accounts are, say, 4% of the section, 5 young accounts in 6 consecutive replies has a chance of about 1 in 1.7 million, while 2 in 20 happens 19% of the time. Because many stretches are tested, a link needs p < 0.001.
 
-Stances are sampled, not read in full: every new account is labelled, but established accounts are a random sample of 600 comments, so their share of a side is within about ±4 points (95%). The page draws that interval. The unit is the account (each counts once, with the side most of its comments take), so one prolific commenter can't tip a side.
+Stances are sampled, not read in full: every new account is labelled, but established accounts are a random sample of 600 comments, so their share of a side is within about ±4 points (95%). The page draws that interval. The overall split ("about 29% say …") weights the two kinds by how many of each commented, since a plain count of labelled accounts would over-count new accounts. The unit is the account (each counts once, with the side most of its comments take), so one prolific commenter can't tip a side.
 
 ## Sentiment eval
 
@@ -135,19 +151,19 @@ Two Cloud Run services from one image (the `Dockerfile`), in project `ieor-4570-
 | Runs | `uv run app.py` (the image's default) | `uv run --no-dev python -m radar_mcp.server --http` (stateless HTTP at `/mcp`) |
 | Who can reach it | Columbia accounts only: IAP on the service, `roles/iap.httpsResourceAccessor` for `domain:columbia.edu` (the university blocks public services) | Only the app's service account: Cloud Run IAM, `roles/run.invoker` |
 | Size | 1 GiB, 1 vCPU | 4 GiB, 8 vCPU, second-generation environment (the sentiment model runs on CPU) |
-| Env | `VERTEXAI_PROJECT`, `VERTEX_LOCATION=global`, `RADAR_MCP_URL=https://<radar-mcp URL>/mcp` | `YOUTUBE_API_KEY` from Secret Manager (`youtube-api-key`); `CACHE_DIR=/cache`, the cache bucket mounted there; `OMP_NUM_THREADS` and `MKL_NUM_THREADS` = the vCPU count (the image already sets `HOST` and `PORT`) |
-| Service account | `radar-app`: Vertex AI User; Cloud Run Invoker on `radar-mcp` | `radar-mcp`: Secret Manager Secret Accessor on the key; Storage Object User on the cache bucket |
+| Env | `VERTEXAI_PROJECT`, `VERTEX_LOCATION=global`, `RADAR_MCP_URL=https://<radar-mcp URL>/mcp`, `ALWAYS_LIVE=1` | `YOUTUBE_API_KEY` from Secret Manager (`youtube-api-key`); `OMP_NUM_THREADS` and `MKL_NUM_THREADS` = the vCPU count (the image already sets `HOST` and `PORT`) |
+| Service account | `radar-app`: Vertex AI User; Cloud Run Invoker on `radar-mcp` | `radar-mcp`: Secret Manager Secret Accessor on the key |
 
 Both: request timeout 900 s, at most 1 instance. Reports live in the app's memory and threads in radar-mcp's:
 
-- **For grading, minimum instances 1** on both, so the grader videos stay instant and follow-up questions work. Then analyze the grader videos once.
-- **Otherwise, minimum instances 0**, to save credits: nothing is billed while idle, but the first visit after a quiet spell takes about a minute to start, and the app's reports are gone. A video analyzed before still reuses radar-mcp's cache (below): about 30 s and 45k tokens instead of 2.5 minutes and 150k.
+- **For grading, minimum instances 1** on both, so a grader doesn't wait about a minute for the services to start, and follow-up questions work.
+- **Otherwise, minimum instances 0**, to save credits: nothing is billed while idle, but the first visit after a quiet spell takes about a minute to start.
 
 ```bash
 for s in comment-radar radar-mcp; do gcloud run services update $s --region us-central1 --min-instances 1; done   # 0 to scale down
 ```
 
-**Cache bucket.** radar-mcp keeps each fetched thread, with its sentiment labels, stances and groups, in the private bucket `ieor-4570-509700-radar-cache` (a Cloud Storage volume at `/cache`), so a restart doesn't fetch, label or watch again, and follow-up questions keep working. The files hold commenters' channel ids and names, so only radar-mcp's account can read them. YouTube's developer policies allow keeping API data for 30 days: `store.py` refuses and deletes an older thread, and the bucket deletes every file 30 days after its last write. radar-mcp rewrites a file only when its content changes, so a repeat analysis doesn't extend that.
+**No saved results on Cloud Run.** `ALWAYS_LIVE=1` makes the app run every analysis in full: it never serves a finished report again, and radar-mcp fetches the comments again instead of reusing a thread. Graders should see the system run, not a copy of an earlier run. radar-mcp has no `CACHE_DIR` there, so it writes nothing to disk; a report and its thread stay in memory only so follow-up questions can use them, until the services restart. Each run costs the full 2.5 minutes and 100k to 160k Gemini tokens. Locally `ALWAYS_LIVE` is off and threads are kept in `data/cache/` (30 days, YouTube's limit), so testing doesn't spend credits again; tick "Fetch the comments again" for a fresh run. (Until 2026-11-30 radar-mcp kept threads in a Cloud Storage bucket; it was deleted.)
 
 **Deploying a change.** Both services run one image, built from the `Dockerfile` (Python, the libraries, the sentiment model and the code). [cloudbuild.yaml](cloudbuild.yaml) builds it (about 6 minutes), pushes it to the `comment-radar` image repository, then points radar-mcp and then the app at it; each service keeps its other settings. Run it either way:
 
@@ -161,7 +177,7 @@ for s in comment-radar radar-mcp; do gcloud run services update $s --region us-c
     --substitutions=SHORT_SHA=$(git rev-parse --short HEAD)
   ```
 
-A change to code (`*.py`, `static/`, `Dockerfile`, dependencies) needs a build. A change to a Cloud Run setting (CPU, memory, instances, env vars, the bucket) doesn't: `gcloud run services update <service> --region us-central1 ...` applies it in about a minute. Every build adds a 4 GB image: delete the ones no service uses (`gcloud artifacts docker images list us-central1-docker.pkg.dev/$P/comment-radar --include-tags`).
+A change to code (`*.py`, `static/`, `Dockerfile`, dependencies) needs a build. A change to a Cloud Run setting (CPU, memory, instances, env vars) doesn't: `gcloud run services update <service> --region us-central1 ...` applies it in about a minute. Every build adds a 4 GB image: delete the ones no service uses (`gcloud artifacts docker images list us-central1-docker.pkg.dev/$P/comment-radar --include-tags`).
 
 **Continuous deployment.** The Cloud Build trigger `deploy-main` runs [cloudbuild.yaml](cloudbuild.yaml) on every push to `main`: it builds the image once (about 6 minutes), then updates radar-mcp and then the app to it. Only the image changes; each service keeps its settings. Pushes that change only docs, tests or evals are skipped. The trigger runs as `radar-deploy`, which may push to the `comment-radar` image repository, update the two services (Cloud Run Developer on each) and act as `radar-app` and `radar-mcp`. The GitHub connection is `github` (Cloud Build, 2nd gen, `us-central1`), through the Google Cloud Build app on Jack1021ohoh.
 
@@ -169,21 +185,16 @@ A change to code (`*.py`, `static/`, `Dockerfile`, dependencies) needs a build. 
 
 ```bash
 P=<project-id>; N=<project-number>; R=us-central1; IMAGE=$R-docker.pkg.dev/$P/comment-radar/radar:<commit>
-gcloud storage buckets create gs://$P-radar-cache --location $R --uniform-bucket-level-access --public-access-prevention
-gcloud storage buckets update gs://$P-radar-cache --lifecycle-file=lifecycle.json   # {"rule":[{"action":{"type":"Delete"},"condition":{"age":30}}]}
-gcloud storage buckets add-iam-policy-binding gs://$P-radar-cache \
-  --member serviceAccount:radar-mcp@$P.iam.gserviceaccount.com --role roles/storage.objectUser
 gcloud builds submit . --tag $IMAGE --region $R --machine-type e2-highcpu-8 --timeout 1800s
 gcloud run deploy radar-mcp --image $IMAGE --region $R --service-account radar-mcp@$P.iam.gserviceaccount.com \
   --command uv --args=run,--no-dev,python,-m,radar_mcp.server,--http --no-allow-unauthenticated \
   --cpu 8 --memory 4Gi --execution-environment gen2 --timeout 900 --min-instances 1 --max-instances 1 --cpu-boost \
-  --set-secrets YOUTUBE_API_KEY=youtube-api-key:latest --set-env-vars OMP_NUM_THREADS=8,MKL_NUM_THREADS=8,CACHE_DIR=/cache \
-  --add-volume name=cache,type=cloud-storage,bucket=$P-radar-cache --add-volume-mount volume=cache,mount-path=/cache
+  --set-secrets YOUTUBE_API_KEY=youtube-api-key:latest --set-env-vars OMP_NUM_THREADS=8,MKL_NUM_THREADS=8
 gcloud run services add-iam-policy-binding radar-mcp --region $R \
   --member serviceAccount:radar-app@$P.iam.gserviceaccount.com --role roles/run.invoker
 gcloud run deploy comment-radar --image $IMAGE --region $R --service-account radar-app@$P.iam.gserviceaccount.com \
   --no-allow-unauthenticated --iap --cpu 1 --memory 1Gi --timeout 900 --min-instances 1 --max-instances 1 --cpu-boost \
-  --set-env-vars VERTEXAI_PROJECT=$P,VERTEX_LOCATION=global,RADAR_MCP_URL=https://radar-mcp-$N.$R.run.app/mcp
+  --set-env-vars VERTEXAI_PROJECT=$P,VERTEX_LOCATION=global,ALWAYS_LIVE=1,RADAR_MCP_URL=https://radar-mcp-$N.$R.run.app/mcp
 gcloud run services add-iam-policy-binding comment-radar --region $R \
   --member serviceAccount:service-$N@gcp-sa-iap.iam.gserviceaccount.com --role roles/run.invoker
 gcloud iap web add-iam-policy-binding --resource-type cloud-run --service comment-radar --region $R \

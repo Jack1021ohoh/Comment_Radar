@@ -43,7 +43,7 @@ A failed agent costs its group the review, not the run. Every agent has the `gro
 
 - `server.py`: the tools. Anticipated failures raise `ToolError` so the client sees the message; any other exception reaches the client only as "Error executing tool <name>".
 - `resolve(url)` maps a link to a platform. A new platform needs a fetcher module like `youtube.py` that returns the same `{"video", "comments", "accounts"}` shape, and a branch in `resolve` and `fetch_thread`.
-- `store.py`: threads in memory plus `CACHE_DIR` (`data/cache/` locally; on Cloud Run a Cloud Storage bucket that deletes each file 30 days after its last write). YouTube data older than 30 days is deleted, not served (developer policy), so rewrite a cached file only when its content changes: a write restarts the bucket's 30 days.
+- `store.py`: threads in memory plus `CACHE_DIR` (`data/cache/` locally; none on Cloud Run). YouTube data older than 30 days is deleted, not served (developer policy). On Cloud Run the app sets `ALWAYS_LIVE`, so every analysis fetches again (`refresh`); the memory copy is for follow-ups and the agents' tools.
 - Names never leave the server: tools return masked ids (`signals.mask`).
 - Never print to stdout in the server: it is the MCP channel. Log to stderr.
 - `--http` serves stateless HTTP, so radar-mcp can restart under the app: keep state in `store`, never in the MCP session.
@@ -56,18 +56,20 @@ A failed agent costs its group the review, not the run. Every agent has the `gro
 
 ## Coupling that spans files
 
-- **Event stream:** events passed to `emit` in `pipeline.py` (`step`, `finding`, `defense`, `done`, `error`) are handled by `handle()` in `static/app.js`. `done` and `error` end the stream in `app.py`.
+- **Event stream:** events passed to `emit` in `pipeline.py` (`step`, `preview`, `finding`, `defense`, `done`, `error`) are handled by `handle()` in `static/app.js`. `done` and `error` end the stream in `app.py`. A `preview` (stage `fetched`, then `grouped`) carries the same `PAGE_KEYS` as `done`, so `render()` draws it, and sections not ready yet show what they wait for.
 - **Plot:** `report_data`'s `accounts` (age at first comment, group) feed `renderPlot` in `static/app.js`.
-- **Report shape:** the `done` report in `pipeline.py` and `report_data` in `server.py` are drawn by `render*` in `static/app.js`. `Finding`/`Defense` fields are shown there too.
-- **Statuses and patterns:** group `status` values in `pipeline.py` and `pattern` values in `signals.py` / `schemas.Pattern` have labels in `RULINGS` / `PATTERNS` in `static/app.js`; `schemas.Purpose` in `PURPOSES`.
-- **Stances:** labels are a side id (`S1`..) or `signals.OTHER_STANCES`; `save_stances` drops anything else. The page names them with `stanceName` / `OTHER_STANCES` in `static/app.js`. `brief` and `stance` in the report are drawn by `renderSides`.
+- **Report shape:** the `done` report in `pipeline.py` and `report_data` in `server.py` are drawn by `render*` in `static/app.js`. `Finding`/`Defense` fields are shown there too (`Finding.viewer_warning` in the group card and At a glance; `Summary.questions` as the Ask suggestions). Top comments use each comment's `likes`, `creator` (`_comment_view`) and `thread`. `renderGlance` (At a glance) restates numbers from the other sections in plain sentences: when a section's logic changes, check its sentence there too.
+- **Statuses and patterns:** group `status` values in `pipeline.py` and `pattern` values in `signals.py` / `schemas.Pattern` have labels in `RULINGS` / `PATTERNS` in `static/app.js`, and plain phrases for At a glance in `PLAIN`; `schemas.Purpose` in `PURPOSES`. `HELD` (`kept`, `downgraded`) is what the page calls a group that held up.
+- **Stances:** labels are a side id (`S1`..) or `signals.OTHER_STANCES`; `save_stances` drops anything else. The page names them with `stanceName` / `OTHER_STANCES` in `static/app.js`. `brief` and `stance` in the report are drawn by `renderSides` and `renderSplit` (each row's `overall` share, from `signals.stance_comparison`).
+- **Comment kinds:** the Labeler gives each labelled comment a kind too. `KINDS` in `agent/schemas.py` and `radar_mcp/signals.py` must match; `save_stances` drops others, `signals.kind_split` makes the report's `kinds`, and `KIND_NAMES` in `static/app.js` names them.
 - **Agent tools:** `AGENT_TOOLS` in `pipeline.py` lists what agents may call; the prompts in `prompts.py` name those tools.
 - **Env vars and import order:** `pipeline.py` reads env vars at import, so `app.py` calls `load_dotenv` first.
 
 ## Runtime
 
+- Graders must see the system run: on Cloud Run `ALWAYS_LIVE=1` (app.py) runs every analysis in full, never a saved result. Keep it that way.
 - Two Cloud Run services, each exactly one instance: the app keeps finished reports in memory by video id (`reports` in `app.py`), and radar-mcp keeps threads in memory (`store.py`). A follow-up needs both. The app is reachable only by Columbia accounts (IAP); radar-mcp only by the app's service account (Cloud Run IAM). README: Deploy.
 - `YOUTUBE_API_KEY` lives with radar-mcp. The app needs it only when it starts radar-mcp as a subprocess.
-- A push to `main` deploys: the Cloud Build trigger `deploy-main` runs `cloudbuild.yaml` (one image, radar-mcp then the app; about 6 minutes). Merging restarts both services, which empties the app's cached reports (radar-mcp's threads survive in its bucket). To deploy from a local folder instead: README, Deploy.
+- A push to `main` deploys: the Cloud Build trigger `deploy-main` runs `cloudbuild.yaml` (one image, radar-mcp then the app; about 6 minutes). Merging restarts both services, which empties the reports and threads they hold in memory (follow-ups on earlier videos stop working). To deploy from a local folder instead: README, Deploy.
 - Logs: `logs/radar.log` and stderr. Each analysis saves a JSON record to `logs/runs/` (off on Cloud Run).
 - The page escapes everything from the server with `esc()`: comment text is written by strangers.

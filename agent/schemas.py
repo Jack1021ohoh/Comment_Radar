@@ -10,6 +10,9 @@ from pydantic import BaseModel, Field
 Pattern = Literal["opinion_steering", "promotion_reply_chain", "copy_paste_campaign", "coordinated_burst",
                   "new_account_cluster", "unclear"]
 Purpose = Literal["steer_opinion", "promote_or_scam", "harass", "boost_engagement", "unclear"]
+# What a comment does besides its side (radar_mcp/signals.KINDS). A plain string in StanceLabel, checked in code,
+# so one odd label doesn't fail a whole batch.
+KINDS = ("question", "request", "complaint", "praise", "joke", "other")
 
 
 class Finding(BaseModel):
@@ -24,6 +27,8 @@ class Finding(BaseModel):
                                          "lift comments or the video itself; unclear")
     likely_purpose: str = Field(description="What the group seems to want, in a few words, e.g. 'make the deal look corrupt'")
     confidence: float = Field(description="0 to 1: how sure you are these accounts act together")
+    viewer_warning: str = Field(description="Only for purpose promote_or_scam: one or two plain sentences telling an "
+                                            "ordinary viewer what the pitch is and what not to do. Empty for any other group.")
 
 
 class Defense(BaseModel):
@@ -55,6 +60,7 @@ class VideoBrief(BaseModel):
 class StanceLabel(BaseModel):
     n: int = Field(description="The comment's number in the list")
     stance: str = Field(description="A side id (S1, S2, ...), or off_topic, promotion or neutral")
+    kind: str = Field(description="What the comment does: question, request, complaint, praise, joke or other")
 
 
 class StanceLabels(BaseModel):
@@ -64,3 +70,5 @@ class StanceLabels(BaseModel):
 class Summary(BaseModel):
     headline: str = Field(description="One sentence answer: is there coordinated activity in this comment section?")
     summary: str = Field(description="Two or three sentences for a journalist, about groups, never individuals")
+    questions: list[str] = Field(description="3 short follow-up questions a reader might ask about this comment "
+                                             "section, specific to this video, that searching its comments can answer")

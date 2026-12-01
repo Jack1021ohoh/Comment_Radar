@@ -3,6 +3,7 @@
     uv run app.py        then open http://localhost:8000
 
 GET  /analyze?url=...   streams one analysis to the page as Server-Sent Events
+GET  /api/settings      what the page needs to know about this server (always_live)
 POST /api/analyze       the same analysis as one JSON reply (for evals and scripts)
 POST /api/ask           a follow-up question about an analyzed video, answered by an agent with the MCP tools
 
@@ -36,7 +37,11 @@ from radar_mcp.youtube import video_id_from_url  # noqa: E402
 log = setup_logging()
 set_tracing_disabled(True)  # traces would upload to OpenAI, and we're on Gemini
 
-# Finished reports by video id, so a repeat (a grader retrying, a demo) is instant and spends nothing.
+# ALWAYS_LIVE (Cloud Run): every analysis runs in full, fetching the comments again, so what a grader sees is
+# the system running, never a saved result. Off locally, where reuse keeps testing cheap.
+ALWAYS_LIVE = os.environ.get("ALWAYS_LIVE", "").strip().lower() in ("1", "true", "yes")
+
+# Finished reports by video id: follow-up questions need them, and without ALWAYS_LIVE a repeat is instant.
 # In memory: Cloud Run should run one instance (--max-instances 1).
 reports: dict[str, dict] = {}
 MAX_REPORTS = 100
@@ -74,6 +79,11 @@ def healthz():
     return {"ok": True, "cached_reports": len(reports)}
 
 
+@app.get("/api/settings")
+def page_settings():
+    return {"always_live": ALWAYS_LIVE}
+
+
 def check_url(url: str) -> str:
     """The guardrail on input: only links the radar can read get through. Returns the video id."""
     video_id = video_id_from_url(url)
@@ -93,6 +103,7 @@ def remember(video_id: str, report: dict) -> None:
 @app.get("/analyze")
 async def analyze_stream(url: str, fresh: bool = False):
     video_id = check_url(url)
+    fresh = fresh or ALWAYS_LIVE
     run_id = str(uuid.uuid4())
     queue: asyncio.Queue = asyncio.Queue()
 
@@ -138,10 +149,11 @@ class AnalyzeRequest(BaseModel):
 async def analyze_json(request: AnalyzeRequest):
     """The whole report as JSON. Usually takes 30-90 seconds; a repeat of a recent link is instant."""
     video_id = check_url(request.url)
-    if not request.fresh and video_id in reports:
+    fresh = request.fresh or ALWAYS_LIVE
+    if not fresh and video_id in reports:
         return {**reports[video_id], "cached": True}
     async with running:
-        report = await analyze(request.url, app.state.radar, fresh=request.fresh)
+        report = await analyze(request.url, app.state.radar, fresh=fresh)
     remember(video_id, report)
     return report
 

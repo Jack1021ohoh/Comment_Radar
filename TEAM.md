@@ -2,7 +2,7 @@
 
 Status on 2026-11-29: the base works end to end on YouTube (fetch, sentiment, watching the video, stances,
 groups, Investigator and Defense, report, follow-up questions), and it is deployed on Cloud Run as two services:
-https://comment-radar-356172035728.us-central1.run.app (Columbia accounts only). 50 tests pass. What's missing
+https://comment-radar-356172035728.us-central1.run.app (Columbia accounts only). 55 tests pass. What's missing
 is below, by owner. Deadline: repo URL on Courseworks by **Wed 12/9, 11:59pm**; presentation on 12/10.
 
 ## 1. Run it on your machine
@@ -13,7 +13,7 @@ uv sync                                  # Python 3.11; first run downloads torc
 cp .env.example .env                     # then fill in the values below
 gcloud auth application-default login    # Gemini runs on Vertex AI with your Google login, no API key
 uv run app.py                            # http://localhost:8000
-uv run --group dev pytest                # 50 tests, free: they never call Gemini or YouTube
+uv run --group dev pytest                # 55 tests, free: they never call Gemini or YouTube
 ```
 
 `.env` needs:
@@ -29,23 +29,27 @@ Close memory-hungry apps before a run. On a 16 GB Mac with swap full, the sentim
 ## 2. Use it
 
 The live app is https://comment-radar-356172035728.us-central1.run.app: sign in with your Columbia account. While it is
-scaled to zero (see Cloud Run below), the first visit takes about a minute to start. A video analyzed before reuses
-radar-mcp's cache bucket (no new fetch, sentiment or video watching), so it takes about 30 s and 45k tokens.
+scaled to zero (see Cloud Run below), the first visit takes about a minute to start. Every analysis there runs in
+full, a repeat included (no saved results), so each costs about 2.5 minutes and 100k to 160k tokens.
 
 1. Paste a YouTube video link and press **Scan comments**. A first run takes about 2 to 3 minutes and 100k to 160k Gemini tokens.
-2. Leave **"Fetch the comments again"** unticked to reuse saved data (comments are kept 30 days in `data/cache/`, finished reports until the server restarts). Tick it only when the video got new comments or the fetch code changed.
+2. On your machine, leave **"Fetch the comments again"** unticked to reuse saved data (comments are kept 30 days in `data/cache/`, finished reports until the server restarts). The live app has no such box: it always runs in full. Tick it only when the video got new comments or the fetch code changed.
 3. Read the report top to bottom; each section answers one question:
 
 | Section | Question it answers |
 |---|---|
+| At a glance | The whole report in 3 or 4 plain sentences, written by code from the numbers below. |
 | 1 Verdict | Are fake-looking accounts steering or gaming this comment section? |
-| 2 The video and its sides | What the video says (Gemini watched the first 10 minutes), and which side new accounts take against established ones. A red "Pushed by new accounts" tag means a side passed the statistical test. |
-| 3 Groups | Each group of accounts acting together: the Investigator's evidence, the Defense's innocent reading, and the ruling. |
-| 4 How they stand out | Every account is a dot. Closer to the centre = newer account; clockwise = order of first comment. A cluster of coloured dots near the centre = new accounts that showed up together. |
-| 5 Tone | Sentiment of group comments vs everyone else (ML model). |
-| 6 Timing | Comments over time, with group posts marked. |
-| 7 Ask | Follow-up questions in any language; an agent searches the comments before answering. |
+| 2 Top comments | The 5 most-liked viewer comments: how old each account is, and whether a group wrote it or replies under it. The channel's own comments are shown apart. |
+| 3 The video and its sides | What the video says (Gemini watched the first 10 minutes), how all commenters split between its sides with example comments, what viewers ask, request or complain about, and which side new accounts take against established ones. A red "Pushed by new accounts" tag means a side passed the statistical test. |
+| 4 Groups | Each group of accounts acting together: the Investigator's evidence, the Defense's innocent reading, and the ruling. |
+| 5 How they stand out | Every account is a dot. Closer to the centre = newer account; clockwise = order of first comment. A cluster of coloured dots near the centre = new accounts that showed up together. |
+| 6 Tone | Sentiment of group comments vs everyone else (ML model). |
+| 7 Timing | Comments over time, with group posts marked. |
+| 8 Ask | Follow-up questions in any language; an agent searches the comments before answering. |
 | All comments | Every comment with its tone, side and group; filter to check evidence. |
+
+Sections fill in while the analysis runs; the statistics behind each fold away under "How we measured this". **Save as PDF** (next to the video title) prints the report without the comment list or chat.
 
 Videos tested so far (good grader-task candidates once re-run on the deployed app):
 
@@ -73,9 +77,9 @@ Done on 2026-11-29; settings, commands and why are in the README's Deploy sectio
 - [x] Two services from one image: `comment-radar` (the app, behind IAP for `domain:columbia.edu`) and `radar-mcp` (private: only the app's service account may call it). The university blocks public services, so IAP it is.
 - [x] Env vars and secret: `VERTEXAI_PROJECT`, `VERTEX_LOCATION=global`, `RADAR_MCP_URL` on the app; `YOUTUBE_API_KEY` from Secret Manager on radar-mcp only.
 - [x] **Timed a fresh run:** 2.5 minutes on a 3,000-comment video. Sentiment is most of it; radar-mcp needed 8 vCPU (2 vCPU took over 6 minutes).
-- [x] Continuous deployment: every push to `main` rebuilds and redeploys both services (trigger `deploy-main`, `cloudbuild.yaml`, about 6 minutes). Merging to `main` restarts both, which empties the app's cached reports (radar-mcp's threads survive in its bucket). To deploy your local folder without merging, see the README's Deploy section.
-- [x] radar-mcp caches threads in a private Cloud Storage bucket (deleted after 30 days), so restarts don't fetch, label or watch again.
-- [ ] **Before grading:** set minimum instances back to 1 on both services (they are at 0 now to save credits), then run the 3 grader videos once so they are cached. Command in the README's Deploy section.
+- [x] Continuous deployment: every push to `main` rebuilds and redeploys both services (trigger `deploy-main`, `cloudbuild.yaml`, about 6 minutes). Merging to `main` restarts both, which empties what they hold in memory. To deploy your local folder without merging, see the README's Deploy section.
+- [x] No saved results on the live app (`ALWAYS_LIVE=1`, decided 2026-11-30): graders see every analysis run in full. The cache bucket was deleted.
+- [ ] **Before grading:** set minimum instances back to 1 on both services (they are at 0 now to save credits), then try the 3 grader videos once to check they run end to end. Command in the README's Deploy section.
 - [ ] Restrict the deployed YouTube key to the YouTube Data API (Credentials page), if it isn't already.
 - [ ] Keep the service running until grades are released; scale to 0 or delete afterwards.
 

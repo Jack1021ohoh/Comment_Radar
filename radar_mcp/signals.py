@@ -55,6 +55,8 @@ STEER_POST_WINDOW = dt.timedelta(minutes=15)
 # neutral isn't a position, and promotion is what the reply-chain and near-copy signals already catch.
 OTHER_STANCES = ("off_topic", "promotion", "neutral")
 TESTED_OTHER = ("off_topic",)
+# What a comment does, besides its side: the Labeler gives each labelled comment one kind (agent/schemas.KINDS).
+KINDS = ("question", "request", "complaint", "praise", "joke", "other")
 
 # The baseline score: each feature is a share from 0 to 1, weighted by how much it says on its own.
 WEIGHTS = {
@@ -161,10 +163,18 @@ def stance_comparison(comments: list[dict], accounts: dict[str, dict], stances: 
                       sides: list[dict]) -> dict:
     """Which side new accounts take, against established accounts. The unit is the account: each gets the
     stance most of its labelled comments take. New accounts are labelled in full; established accounts are a
-    random sample, so their shares carry a confidence interval."""
+    random sample, so their shares carry a confidence interval.
+
+    Each row's "overall" share estimates the split among every commenter: the new and the established shares,
+    weighted by how many commenters of each kind the thread has. A plain count of labelled accounts would
+    over-count new accounts, which are all labelled while established ones are sampled."""
     times = {c["id"]: parse_time(c.get("published_at")) for c in comments}
+    first_seen: dict[str, dt.datetime | None] = {}
     by_author: dict[str, list[dict]] = defaultdict(list)
     for c in comments:
+        a, t = c["author_id"], times[c["id"]]
+        if first_seen.get(a) is None or (t and t < first_seen[a]):
+            first_seen[a] = t
         if c["id"] in stances:
             by_author[c["author_id"]].append(c)
     stance_of, young = {}, {}
@@ -174,6 +184,10 @@ def stance_comparison(comments: list[dict], accounts: dict[str, dict], stances: 
         young[a] = is_young(accounts.get(a), first)
     new = [a for a in stance_of if young[a]]
     old = [a for a in stance_of if not young[a]]
+    # Every commenter, labelled or not: the weights of the overall split.
+    all_new = sum(is_young(accounts.get(a), t) for a, t in first_seen.items())
+    strata = [(n, group) for n, group in ((all_new, new), (len(first_seen) - all_new, old)) if group]
+    covered = sum(n for n, _ in strata)
     keys = [s["id"] for s in sides] + list(OTHER_STANCES)
     tested = [s["id"] for s in sides] + list(TESTED_OTHER)
     rows = []
@@ -183,6 +197,8 @@ def stance_comparison(comments: list[dict], accounts: dict[str, dict], stances: 
         row = {"stance": key, "label": next((s["label"] for s in sides if s["id"] == key), key.replace("_", " ")),
                "new": {"accounts": k1, "of": n1, "share": round(k1 / n1, 3) if n1 else 0.0, "ci": wilson(k1, n1)},
                "established": {"accounts": k0, "of": n0, "share": round(k0 / n0, 3) if n0 else 0.0, "ci": wilson(k0, n0)},
+               "overall": {"share": round(sum(n * sum(stance_of[a] == key for a in group) / len(group)
+                                               for n, group in strata) / covered, 3) if covered else 0.0},
                "tested": key in tested, "lift": None, "p_value": None, "pushed": False}
         if key in tested and n1 and n0:
             p1, p0 = k1 / n1, k0 / n0
@@ -193,18 +209,39 @@ def stance_comparison(comments: list[dict], accounts: dict[str, dict], stances: 
                                  and (p0 == 0 or p1 / p0 >= MIN_STANCE_LIFT))
         rows.append(row)
     return {"unit": "accounts", "new_accounts": len(new), "established_accounts": len(old), "rows": rows,
+            "commenters": len(first_seen),
             "pushed": [r["stance"] for r in rows if r["pushed"]], "young_days": YOUNG_DAYS,
             "p_threshold": STANCE_P_VALUE, "min_lift": MIN_STANCE_LIFT,
             "_pushers": {r["stance"]: [a for a in new if stance_of[a] == r["stance"]] for r in rows if r["pushed"]}}
 
 
+def kind_split(comments: list[dict], accounts: dict[str, dict], kinds: dict[str, str]) -> dict:
+    """What comments do (ask, request, complain, praise, joke), as estimated shares of all comments. The unit is
+    the comment. New accounts' comments are labelled in full and the rest sampled, so each kind's share is the two
+    groups' shares weighted by how many comments each wrote."""
+    strata = {True: [0, Counter(), 0], False: [0, Counter(), 0]}  # young comment? -> [comments, kinds, labelled]
+    for c in comments:
+        s = strata[is_young(accounts.get(c["author_id"]), parse_time(c.get("published_at")))]
+        s[0] += 1
+        if kinds.get(c["id"]) in KINDS:
+            s[1][kinds[c["id"]]] += 1
+            s[2] += 1
+    covered = sum(n for n, _, labelled in strata.values() if labelled)
+    rows = [{"kind": k, "labelled": sum(cnt[k] for _, cnt, _ in strata.values()),
+             "share": round(sum(n * cnt[k] / labelled for n, cnt, labelled in strata.values() if labelled) / covered, 3)
+             if covered else 0.0} for k in KINDS]
+    return {"unit": "comments", "comments": len(comments), "labelled": sum(s[2] for s in strata.values()), "rows": rows}
+
+
 def find_groups(video: dict, comments: list[dict], accounts: dict[str, dict], sentiments: dict[str, str],
-                stances: dict[str, str] | None = None, sides: list[dict] | None = None) -> dict:
+                stances: dict[str, str] | None = None, sides: list[dict] | None = None,
+                comment_kinds: dict[str, str] | None = None) -> dict:
     """Candidate groups, the thread's baseline rates, a timeline and sentiment by group membership.
 
     video: fetch_video's dict. comments: fetch_comments' dicts. accounts: channel id -> fetch_channels' dict.
     sentiments: comment id -> label. stances: comment id -> stance label (S1.., off_topic, promotion, neutral),
     for the comments that were labelled; sides: the video's sides, [{"id": "S1", "label": ...}].
+    comment_kinds: comment id -> question, request, complaint, praise, joke or other, for the same comments.
     """
     stances = stances or {}
     creator = video.get("channel_id")
@@ -361,6 +398,7 @@ def find_groups(video: dict, comments: list[dict], accounts: dict[str, dict], se
         "groups": groups,
         "baseline": baseline,
         "stance": stance,
+        "kinds": kind_split(comments, accounts, comment_kinds) if comment_kinds else None,
         "timeline": timeline(comments, times, groups),
         "sentiment": {
             "all": distribution_of([sentiments.get(c["id"]) for c in comments if sentiments.get(c["id"])]),

@@ -27,7 +27,7 @@ const SIGNAL_NAMES = {
 };
 const OTHER_STANCES = { off_topic: "Off topic", promotion: "Promotion", neutral: "No side" };
 const UNTESTED = {
-    promotion: "Ads for a person, coin or service. Not tested as a side: promotion rings are checked in section 3, Groups.",
+    promotion: "Ads for a person, coin or service. Not tested as a side: promotion rings are checked in section 4, Groups.",
     neutral: "Questions, jokes, plain facts. Not a side, so not tested.",
 };
 const SENTIMENTS = ["negative", "neutral", "positive"];
@@ -49,7 +49,8 @@ const stanceName = (r, key) => (r.brief?.sides || []).find((s) => s.id === key)?
 const duration = (min) => (min == null ? "" : min < 10 ? `${Math.max(0.1, min).toFixed(1)} minutes` : min < 90 ? `${Math.round(min)} minutes` : `${Math.round(min / 60)} hours`);
 
 let source = null, timer = null, began = 0;
-let report = null, filter = "all", shown = PAGE, chat = [];
+let live = false;  // the server runs every analysis in full (ALWAYS_LIVE): no saved copies to choose
+let report = null, view = null, filter = "all", shown = PAGE, chat = [];  // report: the finished one; view: what the page shows, maybe a preview
 
 // ------------------------------------------------------------------ theme
 (function theme() {
@@ -109,7 +110,7 @@ function start() {
     if (!url) return;
     if (source) source.close();
     clearInterval(timer);
-    report = null; chat = [];
+    report = null; view = null; chat = [];
     $("error").classList.add("hidden");
     $("results").classList.add("hidden");
     $("stepnav").classList.add("hidden");
@@ -183,6 +184,8 @@ function handle(e) {
         wire(`${e.group_id}, Investigator: ${e.finding.headline}`);
     } else if (e.type === "defense") {
         wire(`${e.group_id}, Defense: “${e.defense.innocent_explanation.trim()}” ${e.defense.holds_up ? "holds up" : "doesn't hold up"}.`);
+    } else if (e.type === "preview") {
+        render(e);
     } else if (e.type === "done") {
         report = e;
         finish();
@@ -196,31 +199,60 @@ function handle(e) {
 }
 
 // ------------------------------------------------------------------ report
+// Draws a finished report, or a preview while the analysis runs (stage "fetched": comments only; "grouped":
+// everything but the agents' reviews). A section that isn't ready shows what it is waiting for.
 function render(r) {
-    filter = "all"; shown = PAGE;
+    const first = !view, draft = r.type === "preview", grouped = !draft || r.stage === "grouped";
+    view = r;
+    if (first) { filter = "all"; shown = PAGE; $("s-comments").open = false; }
     document.body.classList.add("has-report");
     $("results").classList.remove("hidden");
     $("stepnav").classList.remove("hidden");
-    $("s-comments").open = false;
+    const candidates = draft ? r.groups.filter((g) => g.status === "pending").map((g) => g.id) : [];
+    const sections = [
+        ["s-verdict", !draft, renderVerdict, "Comes last, once the agents have reviewed any groups."],
+        ["s-top", true, renderTop, ""],
+        ["s-sides", grouped, renderSides, "Watching the video and reading which side commenters take…"],
+        ["s-groups", !draft, renderGroups, candidates.length
+            ? `Found ${plural(candidates.length, "candidate group")} (${candidates.join(", ")}). The agents are reviewing ${candidates.length === 1 ? "it" : "them"}…`
+            : grouped ? "No group is strong enough to investigate. Writing the verdict…" : "Linking accounts that act together, after the tone of every comment is read…"],
+        ["s-scope", grouped, renderPlot, "Comes with the groups…"],
+        ["s-tone", grouped, renderTone, "Reading the tone of every comment…"],
+        ["s-timing", grouped, renderTiming, "Comes with the groups…"],
+        ["s-ask", !draft, renderAsk, "You can ask once the analysis is done."],
+    ];
     renderVideo(r);
-    renderVerdict(r);
-    renderSides(r);
-    renderGroups(r);
-    renderPlot(r);
-    renderTone(r);
-    renderTiming(r);
-    renderAsk(r);
+    renderGlance(r);
+    for (const [id, ready, draw, wait] of sections) {
+        $(id).classList.toggle("waiting", !ready);
+        $(id).dataset.wait = ready ? "" : wait;
+        if (ready) draw(r);
+    }
     renderComments();
-    $("results").scrollIntoView({ behavior: "smooth", block: "start" });
+    if (first && !draft) $("results").scrollIntoView({ behavior: "smooth", block: "start" });  // a saved report: straight to it
 }
 
 function renderVideo(r) {
-    const v = r.video, tok = r.stats.tokens || {};
+    const v = r.video, tok = r.stats?.tokens || {};
+    const done = r.stats ? `analyzed in ${esc(r.stats.seconds)}s · ${((tok.input || 0) + (tok.output || 0)).toLocaleString()} tokens` : "still analyzing…";
     $("video").innerHTML = `<img src="https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/mqdefault.jpg" alt="" loading="lazy" />
         <div><b><a href="${esc(v.url)}" target="_blank" rel="noopener">${esc(v.title)}</a></b>
-        <span>${esc(v.channel_title)} · analyzed in ${esc(r.stats.seconds)}s · ${((tok.input || 0) + (tok.output || 0)).toLocaleString()} tokens${r.cached ? " · saved result" : ""}</span>
-        <span class="coverage">${esc(coverageText(r))}</span></div>`;
+        <span>${esc(v.channel_title)} · ${done}${r.cached ? " · saved result" : ""}</span>
+        <span class="coverage">${esc(coverageText(r))}</span></div>
+        ${r.type === "done" ? `<button type="button" class="save" id="btn-save" title="Opens the print dialog: choose Save as PDF as the destination">Save as PDF</button>` : ""}
+        <p class="print-only print-head">Comment Radar report · comments fetched ${esc(when(r.thread?.fetched_at, { year: "numeric", month: "short", day: "numeric" }))}
+            · saved ${esc(new Date().toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" }))} · ${esc(location.origin)}</p>`;
 }
+
+// Save as PDF: the browser's print dialog, with the print layout in styles.css (light colours, no form, chat or
+// comment list). The "How we measured this" notes open for the printout and close again after.
+$("video").addEventListener("click", (ev) => { if (ev.target.closest("#btn-save")) window.print(); });
+let closedNotes = [];
+addEventListener("beforeprint", () => {
+    closedNotes = [...document.querySelectorAll("details.method:not([open])")];
+    closedNotes.forEach((d) => (d.open = true));
+});
+addEventListener("afterprint", () => closedNotes.forEach((d) => (d.open = false)));
 
 // How much of the comment section the report covers. Reply threads are read whole, newest first.
 function coverageText(r) {
@@ -230,6 +262,64 @@ function coverageText(r) {
     const replies = c.replies >= c.replies_expected ? "every reply" : `${n(c.replies)} of ${n(c.replies_expected)} replies`;
     if (c.all_threads) return `Read the whole section: ${n(read)} comments in ${n(c.threads)} threads, ${replies}.`;
     return `Read the newest ${n(c.threads)} threads in full (${n(read)} of ${n(onYT)} comments, ${replies}). Older threads were not read.`;
+}
+
+// At a glance: the report in a few plain sentences, written by code from the same numbers the sections show.
+const PLAIN = {
+    steering: "pushing one side of the debate", opinion_steering: "pushing one side of the debate",
+    promotion_reply_chain: "promoting someone in chains of replies", copy_paste_campaign: "posting near-identical comments",
+    copy_paste: "posting near-identical comments", reply_chain: "piling into the same reply threads",
+    coordinated_burst: "posting together in one burst", new_account_cluster: "new accounts created around the same time",
+};
+function renderGlance(r) {
+    const draft = r.type === "preview", n = r.comments.length, lines = [];
+    if (draft) {
+        lines.push(["wait", `Read ${n.toLocaleString()} comments from ${r.accounts.length.toLocaleString()} accounts. Checking whether any of them act together…`]);
+    } else {
+        const held = r.groups.filter((g) => HELD.includes(g.status));
+        if (held.length) {
+            const wrote = held.reduce((k, g) => k + g.n_comments, 0) / Math.max(1, n);
+            lines.push(["alarm", `${held.length === 1 ? "One group" : `${held.length} groups`} of accounts ${r.verdict.level === "coordinated" ? "acted" : "may have acted"} together: `
+                + held.map((g) => `${g.n_accounts} accounts ${PLAIN[g.finding?.pattern || g.pattern] || "acting together"}`).join("; ")
+                + `. ${held.length === 1 ? "It" : "They"} wrote ${pct(wrote)} of the comments.`]);
+            held.filter((g) => g.finding?.viewer_warning?.trim()).forEach((g) => lines.push(["alarm", `⚠ ${esc(g.finding.viewer_warning.trim())}`]));
+        } else if (r.groups.length) {
+            lines.push(["ok", `Most of these ${n.toLocaleString()} comments look like ordinary viewers. ${r.groups.length === 1 ? "One possible group" : `${r.groups.length} possible groups`} looked suspicious at first, but none held up.`]);
+        } else {
+            lines.push(["ok", `These ${n.toLocaleString()} comments look like ordinary viewers: no accounts acted together.`]);
+        }
+    }
+    const sides = (r.stance?.rows || []).filter((x) => isSide(r, x.stance) && x.overall?.share > 0).sort((a, z) => z.overall.share - a.overall.share);
+    if (sides.length) {
+        const pushed = (r.stance.rows || []).filter((x) => x.pushed);
+        lines.push(["info", `Commenters are split: about ${sides.slice(0, 2).map((x) => `${pct(x.overall.share)} say “${esc(x.label)}”`).join(" and ")}${sides.length > 2 ? ", and smaller shares other things" : ""}.`
+            + (pushed.length ? ` New accounts push ${pushed.map((x) => `“${esc(x.label)}”`).join(" and ")} far more than established commenters do.` : "")]);
+    }
+    const VERBS = { question: "ask a question", request: "ask the creator for something", complaint: "complain about the video itself" };
+    const asks = (r.kinds?.rows || []).filter((x) => VERBS[x.kind] && x.share >= 0.05).sort((a, z) => z.share - a.share)[0];
+    if (asks) {
+        const ex = examplesOf(r, (c) => c.kind === asks.kind, 1)[0];
+        lines.push(["info", `About ${pct(asks.share)} of comments ${VERBS[asks.kind]}${ex ? `, like “${esc(clip(ex.text.trim(), 110))}”` : ""}.`]);
+    }
+    const tone = r.sentiment?.all;
+    if (tone?.n) {
+        const [top, share] = SENTIMENTS.map((x) => [x, tone[x] || 0]).sort((a, z) => z[1] - a[1])[0];
+        lines.push(["info", share >= 0.5 ? `The tone is mostly ${top} (${pct(share)} of comments).`
+            : `The tone is mixed: ${SENTIMENTS.map((x) => `${pct(tone[x])} ${x}`).join(", ")}.`]);
+    }
+    if (!draft) {
+        const t = topStats(r);
+        if (t.items.length) {
+            const parts = [];
+            if (t.byGroup) parts.push(`${t.byGroup} ${t.byGroup === 1 ? "was" : "were"} written by a group that held up`);
+            if (t.underGroup) parts.push(`${t.underGroup} ${t.underGroup === 1 ? "has" : "have"} replies from one`);
+            lines.push(parts.length ? ["alarm", `Of the ${t.items.length} most-liked comments, ${parts.join(" and ")}.`]
+                : ["ok", "No group wrote the most-liked comments or replies underneath them."]);
+        }
+    }
+    $("glance").innerHTML = `<h2>At a glance</h2>
+        <ul>${lines.map(([kind, text]) => `<li class="${kind}">${text}</li>`).join("")}</ul>
+        <p class="subtle">${draft ? "Still analyzing: more appears here as each step finishes." : "The evidence for each point is in the sections below."}</p>`;
 }
 
 // 1. Verdict
@@ -250,7 +340,82 @@ function renderVerdict(r) {
         </div>`;
 }
 
-// 2. The video and its sides
+// 2. Top comments: the most-liked viewer comments, who wrote them, and whether a group replies underneath.
+// The channel's own comments are apart: its most-liked one (often the pinned one; the API doesn't say) and a count.
+const TOP = 5;
+function topItem(r, c, tags, below) {
+    return `<div class="top-comment">
+        <div class="likes"><b>${c.likes.toLocaleString()}</b><span>${c.likes === 1 ? "like" : "likes"}</span></div>
+        <div><a class="open" href="${esc(r.video.url)}&lc=${encodeURIComponent(c.id)}" target="_blank" rel="noopener"
+                title="Open this comment on YouTube" aria-label="Open this comment on YouTube">↗</a>
+            <p class="c-text">${esc(clip(c.text.trim(), 400))}</p>
+            <div class="tags">${tags.join("")}${below.length ? `<span class="tag">${below.length} ${below.length === 1 ? "reply" : "replies"}</span>` : ""}</div></div>
+    </div>`;
+}
+
+function renderChannel(r, replies) {
+    const own = r.comments.filter((c) => c.creator);
+    if (!own.length) return "";
+    const first = own.filter((c) => !c.is_reply).sort((a, z) => z.likes - a.likes)[0];
+    const answers = own.filter((c) => c.is_reply).length, posts = own.length - answers;
+    const counts = [posts && plural(posts, "comment"), answers && `${answers} ${answers === 1 ? "reply" : "replies"} to viewers`].filter(Boolean).join(" and ");
+    return `<h4 class="sub">From the video's channel</h4>
+        ${first ? `<div class="top-list channel">${topItem(r, first, [], replies[first.thread] || [])}</div>` : ""}
+        <p class="subtle">The channel wrote ${counts}${first && own.length > 1 ? "; this is its most-liked comment" : ""}.
+            ${own.length > 1 ? `<button type="button" class="linkish" data-f="channel">Show them all</button>` : ""}</p>`;
+}
+
+// The most-liked viewer comments and what is known about each: its account's age, and groups that held up
+// among its writer or its replies. Used by section 2 and by "At a glance".
+function topStats(r) {
+    const young = r.settings?.young_days ?? 180;
+    const account = Object.fromEntries(r.accounts.map((a) => [a.account, a]));
+    const held = new Set(r.groups.filter((g) => HELD.includes(g.status)).map((g) => g.id));
+    const replies = {};
+    r.comments.filter((c) => c.is_reply).forEach((c) => (replies[c.thread] ||= []).push(c));
+    const items = r.comments.filter((c) => !c.is_reply && !c.creator).sort((a, z) => z.likes - a.likes).slice(0, TOP).map((c) => {
+        const below = replies[c.thread] || [];
+        return { c, below, age: account[c.account]?.age_days, byGroup: held.has(c.group), groupReplies: below.filter((x) => held.has(x.group)) };
+    });
+    return { young, replies, items, byGroup: items.filter((x) => x.byGroup).length,
+             underGroup: items.filter((x) => x.groupReplies.length).length,
+             byYoung: items.filter((x) => x.age != null && x.age <= young).length };
+}
+
+function renderTop(r) {
+    const { young, replies, items, byGroup, underGroup, byYoung } = topStats(r);
+    const channel = renderChannel(r, replies);
+    if (!items.length) {
+        $("top-takeaway").textContent = "There are no viewer comments to show.";
+        $("top").innerHTML = channel;
+        return;
+    }
+    const cards = items.map(({ c, below, age, groupReplies }) => {
+        const tags = [];
+        if (age == null) tags.push(`<span class="tag">Account age unknown</span>`);
+        else if (age <= young) tags.push(`<span class="tag warn">Account ${esc(ageText(age))} old</span>`);
+        else tags.push(`<span class="tag ok">Account ${esc(ageText(age))} old</span>`);
+        if (c.group && HELD.includes(r.groups.find((g) => g.id === c.group)?.status)) tags.push(`<span class="tag group" style="--gc:${gcolor(c.group)}">Written by group ${esc(c.group)}</span>`);
+        if (groupReplies.length) {
+            const ids = [...new Set(groupReplies.map((x) => x.group))].join(", ");
+            tags.push(`<span class="tag alarm">⚠ ${groupReplies.length} ${groupReplies.length === 1 ? "reply" : "replies"} from group ${esc(ids)}</span>`);
+        }
+        return topItem(r, c, tags, below);
+    });
+    const parts = [];
+    if (byGroup) parts.push(`${byGroup} ${byGroup === 1 ? "was" : "were"} written by a group that held up`);
+    if (underGroup) parts.push(`${underGroup} ${underGroup === 1 ? "has" : "have"} replies from one`);
+    const n = items.length;
+    $("top-takeaway").innerHTML = (r.type === "preview" ? `The ${n} most-liked viewer comments. Whether groups wrote them or reply underneath comes when the groups are checked.`
+        : parts.length ? `Of the ${n} most-liked viewer comments, <mark>${parts.join(" and ")}</mark>.`
+        : `None of the ${n} most-liked viewer comments comes from a group, or has one replying underneath.`)
+        + (byYoung ? ` ${byYoung} ${byYoung === 1 ? "comes" : "come"} from an account under ${young} days old, which on its own means little: people join YouTube every day.` : "");
+    const partial = r.coverage && r.coverage.all_threads === false;
+    $("top").innerHTML = `${channel}${channel ? `<h4 class="sub">Most-liked viewer comments</h4>` : ""}<div class="top-list">${cards.join("")}</div>
+        ${method(`These are the most-liked comments we read${partial ? ", from the newest threads only, so older popular comments can be missing" : ""}. YouTube's own “Top comments” order also weighs replies and recency, so it can differ. An account counts as new when it was under ${young} days old at its first comment here.`)}`;
+}
+
+// 3. The video and its sides
 function sidePair(cls, label, x) {
     const [lo, hi] = x.ci || [x.share, x.share];
     return `<div class="pair ${cls}"><span>${esc(label)}</span>
@@ -259,11 +424,69 @@ function sidePair(cls, label, x) {
         <b>${pct(x.share)}</b></div>`;
 }
 
+const SIDE_COLORS = ["var(--g2)", "var(--g4)", "var(--g5)", "var(--g3)"];
+const OTHER_COLORS = { neutral: "var(--neutral)", off_topic: "var(--ink-3)", promotion: "var(--g6)" };
+const isSide = (r, key) => (r.brief?.sides || []).some((s) => s.id === key);
+const splitColor = (r, key) => {
+    const i = (r.brief?.sides || []).findIndex((s) => s.id === key);
+    return i >= 0 ? SIDE_COLORS[i % SIDE_COLORS.length] : OTHER_COLORS[key] || "var(--soft)";
+};
+const method = (html) => `<details class="method"><summary>How we measured this</summary><p>${html}</p></details>`;
+const clip = (s, n) => (s.length > n ? s.slice(0, n).replace(/\s+\S*$/, "") + "…" : s);
+
+// What a side (or a kind of comment) sounds like: its most-liked comments, top-level first (a reply like "exactly"
+// means little alone), never from a group that held up, and long enough to say something.
+function examplesOf(r, test, k = 3) {
+    const flagged = new Set(r.groups.filter((g) => HELD.includes(g.status)).map((g) => g.id));
+    const pool = r.comments.filter((c) => test(c) && !flagged.has(c.group));
+    const said = pool.filter((c) => c.text.trim().length >= 20);
+    return (said.length ? said : pool).slice().sort((a, z) => (a.is_reply - z.is_reply) || (z.likes - a.likes)).slice(0, k);
+}
+
+// What else comes up: what comments do besides taking a side (the Labeler's kind), as estimated shares of comments.
+const KIND_NAMES = { question: "Questions", request: "Requests", complaint: "Complaints about the video", praise: "Praise", joke: "Jokes" };
+const KIND_SHOWN = ["question", "request", "complaint"];  // the kinds worth reading examples of
+function renderKinds(r) {
+    // A kind that rounds to 0% is a handful of comments, maybe mislabelled: leave it out rather than show "about 0%".
+    const rows = (r.kinds?.rows || []).filter((x) => KIND_NAMES[x.kind] && Math.round(x.share * 100) >= 1).sort((a, z) => z.share - a.share);
+    if (!rows.length) return "";
+    const voices = KIND_SHOWN.map((k) => rows.find((x) => x.kind === k)).filter(Boolean).map((x) => {
+        const quotes = examplesOf(r, (c) => c.kind === x.kind);
+        return `<div class="voice" style="--gc:var(--ink-3)">
+            <div class="voice-head"><b><i></i>${esc(KIND_NAMES[x.kind])}</b><span>about ${pct(x.share)}</span></div>
+            ${quotes.length ? `<div class="quotes">${quotes.map((c) => `<blockquote>${esc(clip(c.text.trim(), 280))}
+                <cite>${plural(c.likes, "like")}${c.is_reply ? " · a reply" : ""}</cite></blockquote>`).join("")}</div>` : ""}
+        </div>`;
+    }).join("");
+    return `<h4 class="sub">What else comes up</h4>
+        <div class="key">${rows.map((x) => `<span><b>about ${pct(x.share)}</b> ${esc(KIND_NAMES[x.kind].toLowerCase())}</span>`).join("")}</div>
+        <div class="voices">${voices}</div>
+        ${method(`Gemini also gave each labelled comment one kind: a question, a request to the creator, a complaint about the video itself, praise, a joke, or none of these. The shares are of comments, weighted by how many comments new and established accounts wrote (${(r.kinds.labelled || 0).toLocaleString()} labelled of ${(r.kinds.comments || 0).toLocaleString()}). Examples are the most liked, leaving out groups that held up.`)}`;
+}
+
+function renderSplit(r, split) {
+    const st = r.stance, sides = split.filter((x) => isSide(r, x.stance)), others = split.filter((x) => !isSide(r, x.stance));
+    const voices = sides.map((x) => {
+        const quotes = examplesOf(r, (c) => c.stance === x.stance);
+        return `<div class="voice" style="--gc:${splitColor(r, x.stance)}">
+            <div class="voice-head"><b><i></i>${esc(x.label)}</b><span>about ${pct(x.overall.share)}</span></div>
+            <small>${esc((r.brief.sides || []).find((s) => s.id === x.stance)?.description || "")}</small>
+            ${quotes.length ? `<div class="quotes">${quotes.map((c) => `<blockquote>${esc(clip(c.text.trim(), 280))}
+                <cite>${plural(c.likes, "like")}${c.is_reply ? " · a reply" : ""}</cite></blockquote>`).join("")}</div>` : ""}
+        </div>`;
+    }).join("");
+    return `<h4 class="sub">How commenters split</h4>
+        <div class="split-bar">${split.map((x) => `<span style="width:${(x.overall.share * 100).toFixed(1)}%;background:${splitColor(r, x.stance)}" title="${esc(stanceName(r, x.stance))}: about ${pct(x.overall.share)}"></span>`).join("")}</div>
+        ${others.length ? `<div class="key">${others.map((x) => `<span><i style="background:${splitColor(r, x.stance)}"></i>${esc(stanceName(r, x.stance))}: about ${pct(x.overall.share)}</span>`).join("")}</div>` : ""}
+        <div class="voices">${voices}</div>
+        ${method(`Gemini labelled the comments of ${(st.new_accounts + st.established_accounts).toLocaleString()} commenters: every new account and a random sample of the rest. The shares are weighted by how many of each kind commented${st.commenters ? ` (${st.commenters.toLocaleString()} in all)` : ""}, and each account counts once. Example comments are the most liked for each side, leaving out groups that held up.`)}`;
+}
+
 function renderSides(r) {
     const b = r.brief, st = r.stance;
     if (!b) {
         $("sides-takeaway").textContent = "This report has no reading of the video, so the sides check didn't run.";
-        $("sides").innerHTML = `<div class="empty-card">Scan again with “Fetch the comments again” ticked to watch the video and compare sides.</div>`;
+        $("sides").innerHTML = `<div class="empty-card">${live ? "Scan again to retry watching the video." : "Scan again with “Fetch the comments again” ticked to watch the video and compare sides."}</div>`;
         return;
     }
     const src = b.source === "video"
@@ -275,29 +498,36 @@ function renderSides(r) {
         $("sides").innerHTML = html;
         return;
     }
+    const split = st.rows.filter((x) => x.overall?.share > 0).sort((a, z) => z.overall.share - a.overall.share);
+    const sideRows = split.filter((x) => isSide(r, x.stance));
+    const overallText = sideRows.length
+        ? `Among all commenters, about ${sideRows.map((x) => `${pct(x.overall.share)} take “${esc(x.label)}”`).join(", ")}. `
+        : "";
     const pushed = st.rows.filter((x) => x.pushed);
     const top = st.rows.filter((x) => (b.sides || []).some((s) => s.id === x.stance)).sort((a, z) => z.established.share - a.established.share)[0];
     const gap = top ? Math.round((top.established.share - top.new.share) * 100) : 0;
     const topText = !top ? "" : Math.abs(gap) < 6
         ? ` The biggest side, “${esc(top.label)}”, is as common among both (${pct(top.new.share)} vs ${pct(top.established.share)}).`
         : ` The biggest side, “${esc(top.label)}”, comes ${gap > 0 ? "more from established commenters" : "more from new accounts"} (${pct(top.established.share)} vs ${pct(top.new.share)} of new accounts).`;
-    $("sides-takeaway").innerHTML = pushed.length
+    $("sides-takeaway").innerHTML = overallText + (pushed.length
         ? pushed.map((x) => `New accounts take “${esc(x.label)}” <mark>${x.lift ? `${x.lift}× as often` : "where established commenters don't"}</mark> as established commenters (${pct(x.new.share)} vs ${pct(x.established.share)}).`).join(" ")
         : st.new_accounts < 10 ? `Only ${plural(st.new_accounts, "new account")} commented: too few to compare sides.`
-        : `New accounts don't push any side.${topText}`;
+        : `New accounts don't push any side.${topText}`);
+    if (split.length) html += renderSplit(r, split);
+    html += renderKinds(r);
     const rows = st.rows.filter((x) => x.new.accounts || x.established.accounts);
-    html += `<div class="sides">${rows.map((x) => `<div class="side ${x.tested ? "" : "quiet"}">
+    html += `<h4 class="sub">New accounts against established commenters</h4><div class="sides">${rows.map((x) => `<div class="side ${x.tested ? "" : "quiet"}">
             <div class="side-head"><div><b>${esc(stanceName(r, x.stance))}</b><small>${esc((b.sides || []).find((s) => s.id === x.stance)?.description || UNTESTED[x.stance] || "Comments that push a subject the video isn't about.")}</small></div>
                 ${x.pushed ? `<span class="pushed">Pushed by new accounts${x.lift ? ` · ${x.lift}×` : ""}</span>` : ""}</div>
             ${sidePair("new", `New: ${x.new.accounts} of ${x.new.of}`, x.new)}${sidePair("old", `Established: ${x.established.accounts} of ${x.established.of}`, x.established)}
         </div>`).join("")}</div>
         <div class="key"><span><i style="background:var(--red)"></i>New accounts: under ${st.young_days} days old, all ${st.new_accounts} labelled</span>
             <span><i style="background:var(--ink);opacity:.45"></i>Established accounts: a random ${st.established_accounts}</span><span>┝┥ 95% interval</span></div>
-        <p class="subtle">Each account counts once, with the side most of its comments take. A side is “pushed” when new accounts take it at least ${st.min_lift}× as often and Fisher's exact test gives p &lt; ${st.p_threshold} after correcting for the ${st.rows.filter((x) => x.tested).length} sides tested. Sides come from Gemini; it can misread sarcasm.</p>`;
+        ${method(`Each account counts once, with the side most of its comments take. A side is “pushed” when new accounts take it at least ${st.min_lift}× as often and Fisher's exact test gives p &lt; ${st.p_threshold} after correcting for the ${st.rows.filter((x) => x.tested).length} sides tested. Sides come from Gemini; it can misread sarcasm.`)}`;
     $("sides").innerHTML = html;
 }
 
-// 3. Groups
+// 4. Groups
 function renderGroups(r) {
     const held = r.groups.filter((g) => HELD.includes(g.status) || g.status === "unreviewed");
     const others = r.groups.filter((g) => !held.includes(g));
@@ -332,6 +562,7 @@ function groupCard(g, r) {
         <div class="group-top"><span class="group-name">${esc(g.id)} · ${esc(PATTERNS[f?.pattern] || PATTERNS[g.pattern] || g.pattern)}</span>
             <span class="badge ${esc(g.status)}">${esc(RULINGS[g.status] || g.status)}${g.confidence != null ? ` · ${pct(g.confidence)} confidence` : ""}</span></div>
         <h3>${esc(f ? f.headline : "Accounts linked by the statistics")}</h3>
+        ${f?.viewer_warning?.trim() ? `<p class="warning">⚠ ${esc(f.viewer_warning.trim())}</p>` : ""}
         <div class="facts">${g.n_accounts} accounts · ${g.n_comments} comments · ${esc(when(g.first_at))}${g.features.span_minutes != null ? `, all within ${duration(g.features.span_minutes)}` : ""}${f ? ` · ${esc(PURPOSES[f.purpose] || "Purpose")}: ${esc(f.likely_purpose)}` : ""}${g.features.steering_stance ? ` · side: “${esc(stanceName(r, g.features.steering_stance))}”` : ""}</div>
         <h4>Why we flagged it</h4><ul class="why">${why.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
         <h4>What they wrote</h4><div class="quotes">${quotes}</div>
@@ -351,7 +582,7 @@ $("groups").addEventListener("click", (ev) => {
     if (b) showComments(b.dataset.group);
 });
 
-// 3. Accounts plot: radius = account age when it commented (log scale), angle = when it commented.
+// 5. Accounts plot: radius = account age when it commented (log scale), angle = when it commented.
 const MAX_AGE = 365 * 15, R = 200;
 const radiusOf = (age) => (age == null ? R + 14 : Math.max(6, (R * Math.log10(1 + Math.max(0, age))) / Math.log10(1 + MAX_AGE)));
 function jitter(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return ((h % 1000) / 1000) * 0.018; }
@@ -430,9 +661,10 @@ function renderPlot(r) {
     if (first) info(first.account); else $("plot-info").textContent = "Hover over a dot to see the account.";
 }
 
+$("top").addEventListener("click", (ev) => { const b = ev.target.closest("[data-f]"); if (b) showComments(b.dataset.f); });
 $("plot-info").addEventListener("click", (ev) => { const b = ev.target.closest("[data-acct]"); if (b) showComments(`acct:${b.dataset.acct}`); });
 
-// 4. Tone
+// 6. Tone
 function toneBar(label, dist) {
     const parts = SENTIMENTS.map((s) => {
         const w = Math.round((dist[s] || 0) * 100);
@@ -454,10 +686,10 @@ function renderTone(r) {
     }
     $("sentiment").innerHTML = (s.grouped.n ? toneBar("Comments from the groups", s.grouped) + toneBar("Everyone else", s.organic) : toneBar("All comments", s.all)) +
         `<div class="key">${SENTIMENTS.map((x) => `<span><i style="background:var(--${x})"></i>${x}</span>`).join("")}</div>
-        <p class="subtle">Model: ${esc(r.sentiment_model)}. It can misread sarcasm and non-English comments.</p>`;
+        ${method(`A machine-learning model (${esc(r.sentiment_model)}) reads each comment as negative, neutral or positive. It can misread sarcasm and non-English comments.`)}`;
 }
 
-// 5. Timing
+// 7. Timing
 function renderTiming(r) {
     const bins = r.timeline.bins || [], size = r.timeline.bin_minutes;
     if (!bins.length) { $("timing-takeaway").textContent = "No timestamps."; $("timeline").innerHTML = ""; return; }
@@ -492,8 +724,10 @@ function renderTiming(r) {
         <div class="key"><span><i style="background:var(--ink);opacity:.2"></i>All comments per ${unit}</span>${r.groups.filter((x) => HELD.includes(x.status)).map((x) => `<span><i style="background:${gcolor(x.id)}"></i>${esc(x.id)}</span>`).join("")}</div>`;
 }
 
-// 6. Ask a follow-up
+// 8. Ask a follow-up
 function suggestions(r) {
+    const own = (r.summary?.questions || []).map((q) => String(q).trim()).filter(Boolean);
+    if (own.length >= 2) return own.slice(0, 3);
     const g = r.groups.find((x) => HELD.includes(x.status));
     if (g) return [`What does ${g.id} want readers to believe?`, `When were ${g.id}'s accounts created?`, "What do established commenters mostly say?"];
     return ["Why was nothing flagged?", "Which side do most commenters take, and why?", "What do the new accounts say?"];
@@ -569,6 +803,7 @@ function matches(c, f) {
     if (f === "all") return true;
     if (f === "grouped") return !!c.group;
     if (f.startsWith("acct:")) return c.account === f.slice(5);
+    if (f === "channel") return !!c.creator;
     if (SENTIMENTS.includes(f)) return c.sentiment === f;
     if (f.startsWith("stance:")) return c.stance === f.slice(7);
     return c.group === f;
@@ -582,10 +817,11 @@ function showComments(f) {
 }
 
 function renderComments() {
-    if (!report) return;
-    const cs = report.comments;
-    const sides = (report.brief?.sides || []).map((s) => [`stance:${s.id}`, s.label]);
-    const options = [["all", "All"], ["grouped", "In a group"], ...report.groups.map((g) => [g.id, g.id]), ...sides, ...SENTIMENTS.map((s) => [s, s[0].toUpperCase() + s.slice(1)])];
+    if (!view) return;
+    const cs = view.comments;
+    const sides = (view.brief?.sides || []).map((s) => [`stance:${s.id}`, s.label]);
+    const options = [["all", "All"], ["grouped", "In a group"], ...view.groups.map((g) => [g.id, g.id]), ...sides, ...SENTIMENTS.map((s) => [s, s[0].toUpperCase() + s.slice(1)])];
+    if (cs.some((c) => c.creator)) options.splice(2, 0, ["channel", "From the channel"]);
     if (filter.startsWith("acct:")) options.push([filter, filter.slice(5)]);
     $("filters").innerHTML = options.map(([k, label]) =>
         `<button type="button" data-f="${esc(k)}" class="${k === filter ? "on" : ""}">${esc(label)}<span class="n">${cs.filter((c) => matches(c, k)).length}</span></button>`).join("");
@@ -594,9 +830,9 @@ function renderComments() {
     $("comments").innerHTML = list.length ? list.slice(0, shown).map((c) => `
         <div class="comment ${c.group ? "in-group" : ""}" ${c.group ? `style="--gc:${gcolor(c.group)}"` : ""}>
             <div class="c-meta"><span class="who">${esc(c.account || "unknown")}</span><span>${esc(when(c.published_at))}</span>
-                <a href="${esc(report.video.url)}&lc=${encodeURIComponent(c.id)}" target="_blank" rel="noopener">Open on YouTube</a></div>
+                <a href="${esc(view.video.url)}&lc=${encodeURIComponent(c.id)}" target="_blank" rel="noopener">Open on YouTube</a></div>
             <div><p class="c-text">${esc(c.text)}</p>
-                <div class="tags">${c.group ? `<span class="tag group">${esc(c.group)}</span>` : ""}${c.sentiment ? `<span class="tag ${esc(c.sentiment)}">${esc(c.sentiment)}</span>` : ""}${c.stance ? `<span class="tag">${esc(stanceName(report, c.stance))}</span>` : ""}${c.is_reply ? `<span class="tag">reply</span>` : ""}</div></div>
+                <div class="tags">${c.group ? `<span class="tag group">${esc(c.group)}</span>` : ""}${c.sentiment ? `<span class="tag ${esc(c.sentiment)}">${esc(c.sentiment)}</span>` : ""}${c.stance ? `<span class="tag">${esc(stanceName(view, c.stance))}</span>` : ""}${KIND_NAMES[c.kind] ? `<span class="tag">${esc(c.kind)}</span>` : ""}${c.is_reply ? `<span class="tag">reply</span>` : ""}</div></div>
         </div>`).join("") : `<p class="subtle">No comments match.</p>`;
     $("more").classList.toggle("hidden", list.length <= shown);
 }
@@ -621,6 +857,12 @@ $("more").addEventListener("click", () => { shown += PAGE; renderComments(); });
     }, { rootMargin: "-40% 0px -55% 0px" });
     Object.keys(links).forEach((id) => seen.observe($(id)));
 })();
+
+// ------------------------------------------------------------------ server settings
+fetch("/api/settings").then((res) => res.json()).then((s) => {
+    live = !!s.always_live;
+    document.querySelector("label.fresh").classList.toggle("hidden", live);
+}).catch(() => {});
 
 // ------------------------------------------------------------------ a link like /?url=<video> opens that video's report
 (function autostart() {

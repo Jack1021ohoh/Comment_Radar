@@ -33,6 +33,16 @@ One position commenters take on what the video says (e.g. "The reinstatement is 
 **Stance**:
 The side one comment takes, or off topic, promotion, or no side.
 
+**Kind**:
+What one comment does besides taking a side: a question, a request to the creator, a complaint about the video itself, praise, a joke, or other. Given with its stance, to the same comments.
+
+**Creator**:
+The account that posted the video (on YouTube, its channel). Left out of stances, groups and top comments; the page shows its comments apart.
+_Avoid_: Owner, uploader
+
+**Top comments**:
+The most-liked top-level comments by viewers that we read. Not YouTube's own "Top comments" order, which also weighs replies and recency, and the API doesn't say which comment is pinned.
+
 ### What we find
 
 **Pushed side**:
@@ -40,6 +50,9 @@ A side new accounts take far more often than established accounts (a statistical
 
 **Steering group**:
 The new accounts pushing a pushed side, outside other groups. A candidate group like any other.
+
+**Overall split**:
+The estimated share of all commenters taking each stance: new and established accounts' shares, weighted by how many of each commented.
 
 
 **Candidate group**:
@@ -69,6 +82,9 @@ The Investigator's case that a candidate group acts together, with evidence and 
 
 **Defense**:
 The strongest innocent explanation for a candidate group, and a verdict on it: keep, downgrade or dismiss.
+
+**Held up**:
+A candidate group the Defense kept or downgraded. Only these count toward the verdict and get flagged on the page.
 
 **Confidence**:
 How sure we are, after the Defense, that a group acts together.

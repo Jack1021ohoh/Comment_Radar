@@ -177,6 +177,7 @@ figcaption { font-size: 13px; font-weight: 500; color: var(--ink-3); margin-top:
 .quotes { display: grid; gap: 10px; }
 .quotes blockquote { margin: 0; padding: 10px 14px; background: var(--paper); border-left: 3px solid var(--gc); border-radius: 0 8px 8px 0; }
 .quotes cite { display: block; font-style: normal; font-size: 13px; color: var(--ink-3); margin-top: 4px; }
+.warning { margin: 10px 0 14px; padding: 10px 14px; border-radius: 10px; background: var(--red-soft); color: var(--red); font-weight: 600; font-size: 15px; }
 .defense { margin-top: 18px; padding: 14px 16px; border-radius: 10px; background: var(--soft); }
 .defense b { display: block; font-size: 15px; margin-bottom: 4px; }
 .defense p { margin: 0; font-size: 15px; color: var(--ink-2); }
@@ -218,6 +219,46 @@ th { color: var(--ink-3); font-weight: 600; font-size: 13px; }
 /* 4. Tone */
 #sentiment, #timeline, #sides { margin-left: 52px; }
 
+.save { margin-left: auto; flex: none; align-self: center; border: 1px solid var(--ink); background: none; color: var(--ink); border-radius: 999px; padding: 7px 16px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.save:hover { background: var(--ink); color: var(--paper); }
+.print-only { display: none; }
+
+/* At a glance */
+.glance { background: var(--card); border: 2px solid var(--ink); border-radius: var(--radius); padding: 22px 26px; margin: 0 0 40px; max-width: 812px; }
+.glance h2 { font-size: 22px; margin: 0 0 12px; letter-spacing: -.01em; }
+.glance ul { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 10px; }
+.glance li { position: relative; padding-left: 24px; font-size: 17px; line-height: 1.5; }
+.glance li::before { content: ""; position: absolute; left: 2px; top: .5em; width: 10px; height: 10px; border-radius: 50%; background: var(--ink-3); }
+.glance li.alarm::before { background: var(--red); }
+.glance li.ok::before { background: var(--clear); }
+.glance li.wait::before { background: var(--amber); animation: pulse 1s ease-in-out infinite alternate; }
+.glance .subtle { margin: 0; }
+details.method { margin-top: 10px; max-width: 760px; }
+details.method summary { cursor: pointer; font-size: 14px; color: var(--ink-3); width: fit-content; }
+details.method p { color: var(--ink-3); font-size: 14px; margin: 6px 0 0; }
+
+/* A section still waiting for its part of the analysis (a preview) */
+.step.waiting > :not(header) { display: none; }
+.step.waiting::after { content: attr(data-wait); display: block; margin-left: 52px; padding: 14px 18px; max-width: 708px;
+    border: 1px dashed var(--rule); border-radius: var(--radius); color: var(--ink-3); font-size: 15px; animation: pulse 1.2s ease-in-out infinite alternate; }
+
+/* 2. Top comments */
+#top { margin-left: 52px; }
+.top-list { max-width: 760px; }
+.top-comment { display: grid; grid-template-columns: 64px 1fr; gap: 16px; padding: 14px 0; border-top: 1px solid var(--rule); }
+.top-comment .likes { text-align: right; line-height: 1.2; }
+.top-comment .likes b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+.top-comment .likes span { font-size: 12px; color: var(--ink-3); }
+.top-comment .tags { align-items: center; }
+.top-comment .open { float: right; margin-left: 12px; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%;
+    text-decoration: none; color: var(--ink-3); border: 1px solid var(--rule); font-size: 14px; }
+.top-comment .open:hover { color: var(--paper); background: var(--ink); border-color: var(--ink); }
+.top-list.channel .top-comment { border-top: 0; }
+.linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--ink); text-decoration: underline; text-decoration-color: var(--red); text-underline-offset: 3px; cursor: pointer; }
+.tag.ok { background: var(--clear-soft); color: var(--clear); }
+.tag.warn { background: var(--amber-soft); color: var(--amber); }
+.tag.alarm { background: var(--red-soft); color: var(--red); }
+
 /* 2. The video and its sides */
 .brief { background: var(--card); border: 1px solid var(--rule); border-radius: var(--radius); padding: 20px 24px; margin-bottom: 24px; max-width: 760px; }
 .brief p { margin: 0 0 10px; font-size: 16px; line-height: 1.55; }
@@ -225,6 +266,17 @@ th { color: var(--ink-3); font-weight: 600; font-size: 13px; }
 .brief li { margin: 2px 0; }
 .brief .src { font-size: 13px; color: var(--ink-3); margin: 0; }
 .sides { max-width: 760px; }
+.sub { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-3); margin: 28px 0 10px; max-width: 760px; }
+.split-bar { display: flex; height: 18px; border-radius: 6px; overflow: hidden; background: var(--soft); max-width: 760px; margin-bottom: 8px; }
+.split-bar span { display: block; height: 100%; }
+.split-bar span + span { border-left: 2px solid var(--paper); }
+.voices { display: grid; gap: 18px; max-width: 760px; margin: 18px 0 10px; }
+.voice-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.voice-head b { font-size: 16px; }
+.voice-head i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 8px; background: var(--gc); vertical-align: 0; }
+.voice-head span { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; }
+.voice small { display: block; color: var(--ink-3); font-size: 13px; margin: 2px 0 8px; }
+.voice .quotes blockquote { font-size: 15px; overflow-wrap: anywhere; }
 .side { padding: 14px 0; border-top: 1px solid var(--rule); }
 .side-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; margin-bottom: 8px; }
 .side-head b { font-size: 16px; }
@@ -307,7 +359,7 @@ footer { max-width: 1040px; margin: 0 auto; padding: 24px 24px 48px; font-size: 
     .how { grid-template-columns: 1fr; gap: 12px; }
     .stepnav { justify-content: flex-start; }
     .wordmark span { display: none; }
-    .takeaway, .verdict-card, .numbers, #groups, .plot-grid, #sentiment, #timeline, #sides, .empty-card,
+    .takeaway, .verdict-card, .numbers, #top, #groups, .plot-grid, #sentiment, #timeline, #sides, .empty-card,
     #s-ask .suggest, #s-ask .chat, #s-ask .ask, .all-comments .filters, .all-comments #comments, .all-comments .more { margin-left: 0; }
     .verdict-card { grid-template-columns: 1fr; gap: 18px; padding: 20px; }
     .stamp { justify-self: start; }
@@ -315,9 +367,34 @@ footer { max-width: 1040px; margin: 0 auto; padding: 24px 24px 48px; font-size: 
     .steps { grid-template-columns: repeat(4, 1fr); }
     .pair { grid-template-columns: 128px 1fr 44px; font-size: 12px; }
     .comment { grid-template-columns: 1fr; gap: 4px; }
+    .step.waiting::after { margin-left: 0; }
+    .glance { padding: 18px; }
+    .glance li { font-size: 16px; }
     main { padding: 0 16px 48px; }
     .masthead { padding: 10px 16px; gap: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* Save as PDF: the report alone, in light colours, without breaking a card across pages. */
+@media print {
+    :root:root:root {
+        color-scheme: light;
+        --paper: #fff; --card: #fff; --soft: #eeeae1; --ink: #18170f; --ink-2: #48463d; --ink-3: #66625a; --rule: #d8d1c1;
+        --red: #c0231a; --red-soft: #fbe6e3; --hi: #f8e46c; --clear: #2e7d45; --clear-soft: #e3f1e6; --amber: #9a5b08; --amber-soft: #fbefd9;
+    }
+    @page { margin: 14mm 12mm; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; animation: none !important; box-shadow: none !important; }
+    body { background: #fff; font-size: 13px; }
+    .masthead, .hero, #status, #error, #s-ask, #s-comments, footer, .save, .top-comment .open, .plot-info, .linkish { display: none !important; }
+    main { padding: 0; max-width: none; }
+    .print-only { display: block; }
+    .print-head { flex-basis: 100%; order: -1; margin: 0 0 6px; font-size: 12px; color: var(--ink-3); }
+    .video { flex-wrap: wrap; padding-top: 0; }
+    .video a { text-decoration: none; }
+    .step { padding-top: 20px; }
+    .step > header, .step > summary, .sub, h2, h3, h4 { break-after: avoid; }
+    .glance, .verdict-card, .numbers, .top-comment, .voice, .side, .group, .brief, .bar-row, .plot-grid, details.method, .takeaway { break-inside: avoid; }
+    details.method summary { list-style: none; color: var(--ink-2); font-weight: 600; }
 }
