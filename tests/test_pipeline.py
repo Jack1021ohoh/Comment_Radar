@@ -100,6 +100,36 @@ def test_full_run(monkeypatch, scam_thread):
     json.dumps(report)  # the page gets it as JSON
 
 
+def test_page_gets_previews_while_the_agents_run(monkeypatch, scam_thread):
+    fake_agents(monkeypatch, {})
+    events = []
+    report = asyncio.run(pipeline.analyze(URL, InProcess(), events.append))
+    order = [e.get("stage") or e.get("step") for e in events if e["type"] == "preview" or e.get("status") == "done"]
+    assert order.index("fetch") < order.index("fetched") < order.index("signals") < order.index("grouped") < order.index("investigate")
+    fetched, grouped = (next(e for e in events if e.get("stage") == s) for s in ("fetched", "grouped"))
+    assert len(fetched["comments"]) == len(report["comments"]) and fetched["groups"] == []
+    assert fetched["sentiment"] is None  # not read yet: the page shows that section as still working
+    assert {g["id"]: g["status"] for g in grouped["groups"]} == {"G1": "pending", "G2": "pending"}
+    assert grouped["stance"] == report["stance"] and grouped["timeline"] == report["timeline"]
+    assert "verdict" not in grouped
+    json.dumps(grouped)
+
+
+def test_no_previews_without_a_page(monkeypatch, scam_thread):
+    """The JSON API (/api/analyze) has no emit: no report_data calls for previews nobody sees."""
+    fake_agents(monkeypatch, {})
+    calls = []
+    real = pipeline.call
+
+    async def counting(server, tool, args):
+        calls.append(tool)
+        return await real(server, tool, args)
+
+    monkeypatch.setattr(pipeline, "call", counting)
+    asyncio.run(pipeline.analyze(URL, InProcess()))
+    assert calls.count("report_data") == 1
+
+
 def test_downgraded_only_is_possible(monkeypatch, scam_thread):
     fake_agents(monkeypatch, {"G1": "downgrade", "G2": "dismiss"})
     report = asyncio.run(pipeline.analyze(URL, InProcess()))

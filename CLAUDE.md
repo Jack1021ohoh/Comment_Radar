@@ -56,7 +56,7 @@ A failed agent costs its group the review, not the run. Every agent has the `gro
 
 ## Coupling that spans files
 
-- **Event stream:** events passed to `emit` in `pipeline.py` (`step`, `finding`, `defense`, `done`, `error`) are handled by `handle()` in `static/app.js`. `done` and `error` end the stream in `app.py`.
+- **Event stream:** events passed to `emit` in `pipeline.py` (`step`, `preview`, `finding`, `defense`, `done`, `error`) are handled by `handle()` in `static/app.js`. `done` and `error` end the stream in `app.py`. A `preview` (stage `fetched`, then `grouped`) carries the same `PAGE_KEYS` as `done`, so `render()` draws it, and sections not ready yet show what they wait for.
 - **Plot:** `report_data`'s `accounts` (age at first comment, group) feed `renderPlot` in `static/app.js`.
 - **Report shape:** the `done` report in `pipeline.py` and `report_data` in `server.py` are drawn by `render*` in `static/app.js`. `Finding`/`Defense` fields are shown there too.
 - **Statuses and patterns:** group `status` values in `pipeline.py` and `pattern` values in `signals.py` / `schemas.Pattern` have labels in `RULINGS` / `PATTERNS` in `static/app.js`; `schemas.Purpose` in `PURPOSES`.

@@ -219,9 +219,21 @@ def verdict_of(groups: list[dict]) -> dict:
     return {"level": level, "text": text, "top_confidence": best}
 
 
-async def analyze(url: str, server: MCPServer, emit=lambda event: None, *, fresh: bool = False,
+# What the page draws, from report_data: the same keys in a preview and in the finished report.
+PAGE_KEYS = ("video", "comments", "accounts", "coverage", "brief", "stance", "timeline", "sentiment", "baseline",
+             "sentiment_model", "settings")
+
+
+def no_events(event: dict) -> None:
+    pass
+
+
+async def analyze(url: str, server: MCPServer, emit=no_events, *, fresh: bool = False,
                   run_id: str | None = None) -> dict:
-    """Analyze one link. emit(event) receives progress events for the page. Returns the report."""
+    """Analyze one link. emit(event) receives progress events for the page. Returns the report.
+
+    With an emit, the page also gets two "preview" events, so it can draw what is ready while the rest runs:
+    stage "fetched" (comments and accounts) and stage "grouped" (everything but the agents' reviews)."""
     run_id = run_id or str(uuid.uuid4())
     started = time.time()
     hooks = Usage()
@@ -232,6 +244,21 @@ async def analyze(url: str, server: MCPServer, emit=lambda event: None, *, fresh
         record["events"].append(event)
         emit(event)
 
+    async def preview(stage: str, candidates: list[str] | None = None) -> None:
+        """What the page can draw so far. Not saved in the run record (it is the whole comment list), and a
+        failure only costs the preview."""
+        if emit is no_events:
+            return
+        try:
+            data = await call(server, "report_data", {"thread_id": thread_id})
+        except Exception:
+            log.exception("run %s: preview %s failed", run_id[:8], stage)
+            return
+        groups = [{**g, "finding": None, "defense": None, "confidence": None,
+                   "status": "pending" if g["id"] in (candidates or []) else "not_investigated"} for g in data["groups"]]
+        emit({"type": "preview", "stage": stage, "url": url, "thread": thread, "groups": groups,
+              **{k: data.get(k) for k in PAGE_KEYS}})
+
     try:
         step("fetch", "start")
         thread = await call(server, "fetch_thread", {"url": url, "max_comments": MAX_COMMENTS, "refresh": fresh})
@@ -239,6 +266,7 @@ async def analyze(url: str, server: MCPServer, emit=lambda event: None, *, fresh
         step("fetch", "done", thread=thread)
         if thread["comments_fetched"] == 0:
             raise RadarError("This video has no comments to analyze.")
+        await preview("fetched")
 
         agents = make_agents(server)
 
@@ -274,6 +302,7 @@ async def analyze(url: str, server: MCPServer, emit=lambda event: None, *, fresh
         found = await call(server, "find_groups", {"thread_id": thread_id})
         candidates = [g for g in found["groups"] if g["score"] >= MIN_SCORE][:MAX_INVESTIGATED]
         step("signals", "done", groups=found["groups"], baseline=found["baseline"], stance=found.get("stance"))
+        await preview("grouped", [g["id"] for g in candidates])
 
         overview = await call(server, "thread_overview", {"thread_id": thread_id})
         brief_text = json.dumps({k: (overview.get("video_brief") or {}).get(k) for k in ("summary", "claims", "sides")},
@@ -343,10 +372,8 @@ async def analyze(url: str, server: MCPServer, emit=lambda event: None, *, fresh
 
         tokens = hooks.total()
         report = {
-            "type": "done", "run_id": run_id, "url": url, "thread": thread, "video": data["video"],
-            "verdict": verdict, "summary": summary, "groups": groups, "comments": data["comments"], "accounts": data["accounts"],
-            "coverage": data.get("coverage"), "brief": data.get("brief"), "stance": data.get("stance"), "timeline": data["timeline"], "sentiment": data["sentiment"], "baseline": data["baseline"],
-            "sentiment_model": data["sentiment_model"], "settings": data["settings"],
+            "type": "done", "run_id": run_id, "url": url, "thread": thread,
+            "verdict": verdict, "summary": summary, "groups": groups, **{k: data.get(k) for k in PAGE_KEYS},
             "stats": {"seconds": round(time.time() - started, 1), "tokens": tokens, "by_agent": hooks.by_agent,
                       "model": MODEL.model},
         }

@@ -49,7 +49,7 @@ const stanceName = (r, key) => (r.brief?.sides || []).find((s) => s.id === key)?
 const duration = (min) => (min == null ? "" : min < 10 ? `${Math.max(0.1, min).toFixed(1)} minutes` : min < 90 ? `${Math.round(min)} minutes` : `${Math.round(min / 60)} hours`);
 
 let source = null, timer = null, began = 0;
-let report = null, filter = "all", shown = PAGE, chat = [];
+let report = null, view = null, filter = "all", shown = PAGE, chat = [];  // report: the finished one; view: what the page shows, maybe a preview
 
 // ------------------------------------------------------------------ theme
 (function theme() {
@@ -109,7 +109,7 @@ function start() {
     if (!url) return;
     if (source) source.close();
     clearInterval(timer);
-    report = null; chat = [];
+    report = null; view = null; chat = [];
     $("error").classList.add("hidden");
     $("results").classList.add("hidden");
     $("stepnav").classList.add("hidden");
@@ -183,6 +183,8 @@ function handle(e) {
         wire(`${e.group_id}, Investigator: ${e.finding.headline}`);
     } else if (e.type === "defense") {
         wire(`${e.group_id}, Defense: “${e.defense.innocent_explanation.trim()}” ${e.defense.holds_up ? "holds up" : "doesn't hold up"}.`);
+    } else if (e.type === "preview") {
+        render(e);
     } else if (e.type === "done") {
         report = e;
         finish();
@@ -196,30 +198,44 @@ function handle(e) {
 }
 
 // ------------------------------------------------------------------ report
+// Draws a finished report, or a preview while the analysis runs (stage "fetched": comments only; "grouped":
+// everything but the agents' reviews). A section that isn't ready shows what it is waiting for.
 function render(r) {
-    filter = "all"; shown = PAGE;
+    const first = !view, draft = r.type === "preview", grouped = !draft || r.stage === "grouped";
+    view = r;
+    if (first) { filter = "all"; shown = PAGE; $("s-comments").open = false; }
     document.body.classList.add("has-report");
     $("results").classList.remove("hidden");
     $("stepnav").classList.remove("hidden");
-    $("s-comments").open = false;
+    const candidates = draft ? r.groups.filter((g) => g.status === "pending").map((g) => g.id) : [];
+    const sections = [
+        ["s-verdict", !draft, renderVerdict, "Comes last, once the agents have reviewed any groups."],
+        ["s-top", true, renderTop, ""],
+        ["s-sides", grouped, renderSides, "Watching the video and reading which side commenters take…"],
+        ["s-groups", !draft, renderGroups, candidates.length
+            ? `Found ${plural(candidates.length, "candidate group")} (${candidates.join(", ")}). The agents are reviewing ${candidates.length === 1 ? "it" : "them"}…`
+            : grouped ? "No group is strong enough to investigate. Writing the verdict…" : "Linking accounts that act together, after the tone of every comment is read…"],
+        ["s-scope", grouped, renderPlot, "Comes with the groups…"],
+        ["s-tone", grouped, renderTone, "Reading the tone of every comment…"],
+        ["s-timing", grouped, renderTiming, "Comes with the groups…"],
+        ["s-ask", !draft, renderAsk, "You can ask once the analysis is done."],
+    ];
     renderVideo(r);
-    renderVerdict(r);
-    renderTop(r);
-    renderSides(r);
-    renderGroups(r);
-    renderPlot(r);
-    renderTone(r);
-    renderTiming(r);
-    renderAsk(r);
+    for (const [id, ready, draw, wait] of sections) {
+        $(id).classList.toggle("waiting", !ready);
+        $(id).dataset.wait = ready ? "" : wait;
+        if (ready) draw(r);
+    }
     renderComments();
-    $("results").scrollIntoView({ behavior: "smooth", block: "start" });
+    if (first && !draft) $("results").scrollIntoView({ behavior: "smooth", block: "start" });  // a saved report: straight to it
 }
 
 function renderVideo(r) {
-    const v = r.video, tok = r.stats.tokens || {};
+    const v = r.video, tok = r.stats?.tokens || {};
+    const done = r.stats ? `analyzed in ${esc(r.stats.seconds)}s · ${((tok.input || 0) + (tok.output || 0)).toLocaleString()} tokens` : "still analyzing…";
     $("video").innerHTML = `<img src="https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/mqdefault.jpg" alt="" loading="lazy" />
         <div><b><a href="${esc(v.url)}" target="_blank" rel="noopener">${esc(v.title)}</a></b>
-        <span>${esc(v.channel_title)} · analyzed in ${esc(r.stats.seconds)}s · ${((tok.input || 0) + (tok.output || 0)).toLocaleString()} tokens${r.cached ? " · saved result" : ""}</span>
+        <span>${esc(v.channel_title)} · ${done}${r.cached ? " · saved result" : ""}</span>
         <span class="coverage">${esc(coverageText(r))}</span></div>`;
 }
 
@@ -309,8 +325,8 @@ function renderTop(r) {
     if (byGroup) parts.push(`${byGroup} ${byGroup === 1 ? "was" : "were"} written by a group that held up`);
     if (underGroup) parts.push(`${underGroup} ${underGroup === 1 ? "has" : "have"} replies from one`);
     const n = top.length;
-    $("top-takeaway").innerHTML = (parts.length
-        ? `Of the ${n} most-liked viewer comments, <mark>${parts.join(" and ")}</mark>.`
+    $("top-takeaway").innerHTML = (r.type === "preview" ? `The ${n} most-liked viewer comments. Whether groups wrote them or reply underneath comes when the groups are checked.`
+        : parts.length ? `Of the ${n} most-liked viewer comments, <mark>${parts.join(" and ")}</mark>.`
         : `None of the ${n} most-liked viewer comments comes from a group, or has one replying underneath.`)
         + (byYoung ? ` ${byYoung} ${byYoung === 1 ? "comes" : "come"} from an account under ${young} days old, which on its own means little: people join YouTube every day.` : "");
     const partial = r.coverage && r.coverage.all_threads === false;
@@ -694,10 +710,10 @@ function showComments(f) {
 }
 
 function renderComments() {
-    if (!report) return;
-    const cs = report.comments;
-    const sides = (report.brief?.sides || []).map((s) => [`stance:${s.id}`, s.label]);
-    const options = [["all", "All"], ["grouped", "In a group"], ...report.groups.map((g) => [g.id, g.id]), ...sides, ...SENTIMENTS.map((s) => [s, s[0].toUpperCase() + s.slice(1)])];
+    if (!view) return;
+    const cs = view.comments;
+    const sides = (view.brief?.sides || []).map((s) => [`stance:${s.id}`, s.label]);
+    const options = [["all", "All"], ["grouped", "In a group"], ...view.groups.map((g) => [g.id, g.id]), ...sides, ...SENTIMENTS.map((s) => [s, s[0].toUpperCase() + s.slice(1)])];
     if (cs.some((c) => c.creator)) options.splice(2, 0, ["channel", "From the channel"]);
     if (filter.startsWith("acct:")) options.push([filter, filter.slice(5)]);
     $("filters").innerHTML = options.map(([k, label]) =>
@@ -707,9 +723,9 @@ function renderComments() {
     $("comments").innerHTML = list.length ? list.slice(0, shown).map((c) => `
         <div class="comment ${c.group ? "in-group" : ""}" ${c.group ? `style="--gc:${gcolor(c.group)}"` : ""}>
             <div class="c-meta"><span class="who">${esc(c.account || "unknown")}</span><span>${esc(when(c.published_at))}</span>
-                <a href="${esc(report.video.url)}&lc=${encodeURIComponent(c.id)}" target="_blank" rel="noopener">Open on YouTube</a></div>
+                <a href="${esc(view.video.url)}&lc=${encodeURIComponent(c.id)}" target="_blank" rel="noopener">Open on YouTube</a></div>
             <div><p class="c-text">${esc(c.text)}</p>
-                <div class="tags">${c.group ? `<span class="tag group">${esc(c.group)}</span>` : ""}${c.sentiment ? `<span class="tag ${esc(c.sentiment)}">${esc(c.sentiment)}</span>` : ""}${c.stance ? `<span class="tag">${esc(stanceName(report, c.stance))}</span>` : ""}${c.is_reply ? `<span class="tag">reply</span>` : ""}</div></div>
+                <div class="tags">${c.group ? `<span class="tag group">${esc(c.group)}</span>` : ""}${c.sentiment ? `<span class="tag ${esc(c.sentiment)}">${esc(c.sentiment)}</span>` : ""}${c.stance ? `<span class="tag">${esc(stanceName(view, c.stance))}</span>` : ""}${c.is_reply ? `<span class="tag">reply</span>` : ""}</div></div>
         </div>`).join("") : `<p class="subtle">No comments match.</p>`;
     $("more").classList.toggle("hidden", list.length <= shown);
 }

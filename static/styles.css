@@ -218,6 +218,11 @@ th { color: var(--ink-3); font-weight: 600; font-size: 13px; }
 /* 4. Tone */
 #sentiment, #timeline, #sides { margin-left: 52px; }
 
+/* A section still waiting for its part of the analysis (a preview) */
+.step.waiting > :not(header) { display: none; }
+.step.waiting::after { content: attr(data-wait); display: block; margin-left: 52px; padding: 14px 18px; max-width: 708px;
+    border: 1px dashed var(--rule); border-radius: var(--radius); color: var(--ink-3); font-size: 15px; animation: pulse 1.2s ease-in-out infinite alternate; }
+
 /* 2. Top comments */
 #top { margin-left: 52px; }
 .top-list { max-width: 760px; }
@@ -343,6 +348,7 @@ footer { max-width: 1040px; margin: 0 auto; padding: 24px 24px 48px; font-size: 
     .steps { grid-template-columns: repeat(4, 1fr); }
     .pair { grid-template-columns: 128px 1fr 44px; font-size: 12px; }
     .comment { grid-template-columns: 1fr; gap: 4px; }
+    .step.waiting::after { margin-left: 0; }
     main { padding: 0 16px 48px; }
     .masthead { padding: 10px 16px; gap: 12px; }
 }
