@@ -2,7 +2,7 @@
 
 Status on 2026-11-29: the base works end to end on YouTube (fetch, sentiment, watching the video, stances,
 groups, Investigator and Defense, report, follow-up questions), and it is deployed on Cloud Run as two services:
-https://comment-radar-356172035728.us-central1.run.app (Columbia accounts only). 71 tests pass. What's missing
+https://comment-radar-356172035728.us-central1.run.app (Columbia accounts only). 72 tests pass. What's missing
 is below, by owner.
 
 New on 2026-12-01: the report compares the comments with the video. The Watcher also
@@ -101,9 +101,9 @@ Done on 2026-11-29; settings, commands and why are in the README's Deploy sectio
 
 ### ML (sentiment and scoring)
 
-- [ ] **Known sentiment errors** (`cardiffnlp/twitter-roberta-base-sentiment-latest`): misreads sarcasm, labels Chinese and other non-English comments neutral, labels promotional comments neutral. Try `cardiffnlp/twitter-xlm-roberta-base-sentiment` (multilingual) via `SENTIMENT_MODEL`; the seam is `classify` in `radar_mcp/sentiment.py`. Keep it fast: sentiment is the slowest step.
+- [x] **Known sentiment errors** (`cardiffnlp/twitter-roberta-base-sentiment-latest`): non-English comments came out neutral. Tried the multilingual XLM-R, fine-tuning both models on 1,000 comments, and a linear probe (README, Sentiment eval). Fine-tuning didn't clearly help. `SENTIMENT_BACKEND=routed` (XLM-R for non-Latin text only) lifts non-English accuracy from 72% to 85%, but overall only 75.4% to 77.5% (p = 0.12), so the default stays `transformer`. Turn routed on in Cloud Run only if grader videos have many non-Latin comments, then re-time a run: it loads a second model. Still open: sarcasm and promotion.
 - [x] **Offline eval** (`evals/`): a hand-labelled set (e.g. 200 comments from the cached videos) to measure sentiment accuracy and the Labeler's stance accuracy, plus the synthetic threads in `tests/synthetic.py` for group detection. This is what fills the README's "Offline eval" row.
-- [ ] Optional: replace the hand weights in `signals.py:score_group` with a trained model. Keep its contract (features in, score and signal contributions out).
+- [x] Tried replacing the hand weights in `signals.py:score_group` with a trained model (`evals/groups/train.py`): logistic regression AUC 0.926 vs hand weights 0.937, with overlapping CIs, on 22 coordinated groups. Kept the hand weights; retrain at 70+ coordinated groups (about 10 per feature).
 - [ ] Known limit to report: steering by old or bought accounts isn't caught by the sides test (only new vs established is compared); the flood check catches them only when they bunch in time or share words. A ring spread thinly through a very busy thread isn't caught by account age alone.
 - [ ] **Check the flood thresholds on the real group eval** (`evals/groups/`, Gigi's labelled set): how many coordinated and innocent groups have a flooded point (`features.flood_share`), and whether `FLOOD_P_VALUE` (1e-4), `MIN_FLOOD_LIFT` (5) and `POINT_SIMILARITY` (0.65) in `signals.py` need moving. Calibrated so far on about 15 cached sections only. The synthetic eval's AUC barely moved (0.765 to 0.761, scores are unchanged), but synthetic premiere chants now also become flood groups (the Defense should dismiss them).
 - [ ] Optional: an eval set for the Labeler's attitude (agree, disagree, mock, none), like the sentiment one.
