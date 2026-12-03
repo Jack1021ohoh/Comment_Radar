@@ -79,6 +79,12 @@ FLOOD_WINDOWS = tuple(dt.timedelta(minutes=m) for m in (5, 15, 60))
 # bunch at least MIN_FLOOD_LIFT times tighter than the section: a huge section makes tiny differences "significant".
 FLOOD_P_VALUE = 1e-4
 MIN_FLOOD_LIFT = 5.0
+# Short chatter ("first", "early", "under 1 min", "100 million ❤") bunches whenever fans race to a new upload. On the
+# group eval (evals/groups/flood.py, 39 labelled flood groups) every coordinated flood had a median comment of 61+
+# characters, and every flood of 30 or fewer was fans. So a burst of short comments is a flood only when its
+# accounts were also created together (CHATTER_TOGETHER of them within CREATED_WINDOW_DAYS), or pass the young test.
+CHATTER_CHARS = 40
+CHATTER_TOGETHER = 0.8
 MAX_POINTS = 8
 
 # The baseline score: each feature is a share from 0 to 1, weighted by how much it says on its own.
@@ -325,7 +331,20 @@ def _bunching(first_uses: list[dt.datetime], section: list[dt.datetime]) -> dict
     return best
 
 
-def talking_points(comments: list[dict], accounts: dict[str, dict], times: dict, S=None, rows: list[str] | None = None) -> list[dict]:
+def _chatter(texts: list[str]) -> bool:
+    """Short comments: the median, without @handles, is at most CHATTER_CHARS characters."""
+    lengths = sorted(len(MENTION.sub(" ", t).strip()) for t in texts)
+    return bool(lengths) and lengths[len(lengths) // 2] <= CHATTER_CHARS
+
+
+def _created_together(first: dict[str, dt.datetime], accounts: dict[str, dict]) -> bool:
+    """At least CHATTER_TOGETHER of these accounts were created within CREATED_WINDOW_DAYS of each other."""
+    created = [d for d in (parse_time((accounts.get(a) or {}).get("created_at")) for a in first) if d]
+    window = dt.timedelta(days=CREATED_WINDOW_DAYS)
+    return bool(first) and densest_share(created, window) * len(created) / len(first) >= CHATTER_TOGETHER
+
+
+def talking_points(comments: list[dict],accounts: dict[str, dict], times: dict, S=None, rows: list[str] | None = None) -> list[dict]:
     """What many accounts say alike, flooded or not. comments: the section without the creator. S: the cosine
     matrix (sparse) of the long comments, whose ids are rows. Returns points without ids, floods first."""
     section = sorted(t for t in times.values() if t)
@@ -414,9 +433,11 @@ def talking_points(comments: list[dict], accounts: dict[str, dict], times: dict,
             b = _bunching(list(first.values()), section)
             if b and b["p"] * phrase_tests < FLOOD_P_VALUE:
                 timing = {**b, "p": min(1.0, b["p"] * phrase_tests)}
+        if timing and _chatter([by_id[cid]["text"] for cid in ids]) and not _created_together(first, accounts):
+            timing = None  # fans racing to a new upload, not a campaign; the young test below still applies
         if timing:
             flood = True
-            who = (f"{timing['accounts']} of the {timing['of']} accounts that wrote “{timing['term']}” first wrote it"
+            who =(f"{timing['accounts']} of the {timing['of']} accounts that wrote “{timing['term']}” first wrote it"
                    if timing.get("term") else f"{timing['accounts']} of the {timing['of']} accounts first said it")
             why.append(f"{who} within {timing['window_minutes']} minutes, when the whole section wrote "
                        f"{timing['section_share']:.1%} of its comments")
