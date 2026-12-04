@@ -184,6 +184,35 @@ def test_a_slogan_only_new_accounts_repeat_is_a_flood_even_when_spread_out():
     assert "under 180 days old" in point["why"][0]
 
 
+def first_rush(n: int, created_days_ago: list[int]) -> tuple[list[dict], dict[str, dict]]:
+    """n accounts writing "First!" within three minutes of each other, an hour after the upload."""
+    start = synthetic.T0 + dt.timedelta(hours=1)
+    comments, accounts = [], {}
+    for i in range(n):
+        aid = f"UC_rush_{i}"
+        accounts[aid] = {"id": aid, "created_at": (synthetic.T0 - dt.timedelta(days=created_days_ago[i])).isoformat(),
+                         "subscriber_count": 3, "video_count": 0, "view_count": 0, "country": None}
+        comments.append({"id": f"rush{i}", "thread_id": f"rush{i}", "parent_id": None, "author_id": aid, "author_name": "x",
+                         "text": ["First!", "first 🔥", "FIRST", "first one here"][i % 4],
+                         "published_at": (start + dt.timedelta(seconds=10 * i)).isoformat(), "like_count": 0})
+    return comments, accounts
+
+
+def test_fans_racing_to_write_first_is_not_a_flood():
+    days = [400 + 300 * i for i in range(15)]  # long-time viewers, created years apart
+    t = synthetic.thread(synthetic.organic_thread(300), first_rush(15, days))
+    result = find_groups(t["video"], t["comments"], t["accounts"], {})
+    assert not [p for p in result["points"] if p["flood"]]
+    assert not [g for g in result["groups"] if g["pattern"] == "flood"]
+
+
+def test_accounts_created_together_writing_first_is_still_a_flood():
+    days = [301] * 15  # one batch of accounts, all made the same day
+    t = synthetic.thread(synthetic.organic_thread(300), first_rush(15, days))
+    result = find_groups(t["video"], t["comments"], t["accounts"], {})
+    assert [g for g in result["groups"] if g["pattern"] == "flood" and g["n_accounts"] == 15]
+
+
 def test_an_organic_section_has_no_flood():
     t = synthetic.thread(synthetic.organic_thread(300))
     assert not [p for p in find_groups(t["video"], t["comments"], t["accounts"], {})["points"] if p["flood"]]
