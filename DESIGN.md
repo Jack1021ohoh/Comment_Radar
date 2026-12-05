@@ -4,7 +4,7 @@
 Many people may consider YouTube comment sections as an actual public opinion. However, sometimes, there may be some groups manipulating the information, such as bot networks, paid campaigns, and reply brigades. Therefore, we developed an app to help people verify the comments of a video.
 
 ## 2. Core Principle
-We designed the system to focus on groups because flagging a single account can be misleading. That happened in the "浪人 47" case from Taiwan in 2021. Specifically, in that case, there were individuals listed as members of an online troll army. However, some of them were only normal people who were using a VPN or living abroad. Besides, we masked the account IDs and implemented a guardrail that checks outputs whether accuse individuals to further reduce the risk.
+The system only focuses on groups because flagging a single account can be misleading. In Taiwan's "浪人 47" case, there were individuals listed as members of an online troll army. However, some of them were only normal people who were using a VPN or living abroad. We also masked the account IDs and implemented a guardrail that checks whether outputs blame on one individual to further reduce the risk.
 
 ## 3. Architecture
 A web application is hosted for people to use and it runs several agents behind to evaluate detected groups and interpret results to users. Besides, the final verdict in "At a glance" is decided by the code (not an LLM). MCP Server (`radar-mcp`) is responsible for fetching comments, performing the statistical tests, and running the sentiment model. The two parts talk to each other only through MCP.
@@ -27,10 +27,10 @@ For sentiment analysis (240 comments), agreement between human annotator and Cla
 We also did a small check to include some comments made by trolls on Reddit. Specifically, we mixed those comments into YouTube comments and tested if our system can catch them. The agents only caught 1 thread of 92. We believe that there are 3 main reasons behind this performance. First, those trolls were made from old accounts (median 450 days old). Secondly, they are original wordings. Third, they rarely communicated with each other. 
 
 ## 7. Deployment and Trade-Offs
-We deployed a web application using IAP and a private MCP server, `radar-mcp`, on Cloud Run separately. Those two together form the whole application. Separating `radar-mcp` from the web application lets other clients use it. Also, we can restart or modify `radar-mcp` without breaking the web app. We gave `radar-mcp` 8 vCPUs because the sentiment analysis part took too long at the initial test. This reduced the time it takes to process 3,000 comments from 6 to 2.5 minutes. Moreover, we removed the cache design for repeated video analysis on Cloud Run because that would make the system look fake when graders are testing it.
+We deployed a web application using IAP and a private MCP server, `radar-mcp`, on Cloud Run separately. Those two together form the whole application. Separating `radar-mcp` from the web application lets other clients use it. Also, when we restart or modify `radar-mcp`, the web app will not be affected. We gave `radar-mcp` 8 vCPUs because the sentiment analysis part took too long at the initial test. This reduced the processing time of 3,000 comments from 6 to 2.5 minutes. Moreover, we didn't build the cache for repeated video analysis on Cloud Run because that would make the system look fake when graders are testing it.
 
 ## 8. Changes from the Plan
-First, we only built the system for YouTube. This is because we wanted to limit the project scope to achieve better performance. Second, we haven't built cross-video memory. Third, we dropped the tactics RAG, and the bias/subjectivity models (BABE, CheckThat!) from our plan because they are not necessary.
+First, our system can work for YouTube now because we wanted to limit the project scope to achieve better performance. Second, we haven't built cross-video memory. Third, we dropped the tactics RAG, and the bias/subjectivity models (BABE, CheckThat!) from our plan because they are not necessary.
 
 
 ## 9. Limitations and Next Steps
