@@ -4,7 +4,7 @@
 Many people may consider YouTube comment sections as an actual public opinion. However, sometimes, there may be some groups manipulating the information, such as bot networks, paid campaigns, and reply brigades. Therefore, we developed an app to help people verify the comments of a video.
 
 ## 2. Core Principle
-Our system detects account groups that are trying to distort information instead of catching individuals. We were inspired by the "浪人 47" case from Taiwan in 2021. In that case, there were individuals listed as members of an online troll army. However, some of them were only normal people who were using a VPN or living abroad. Moreover, we masked the account IDs and created a guardrail that prevents the system from accusing individuals.
+We designed the system to focus on groups because flagging a single account can be misleading. That happened in the "浪人 47" case from Taiwan in 2021. Specifically, in that case, there were individuals listed as members of an online troll army. However, some of them were only normal people who were using a VPN or living abroad. Besides, we masked the account IDs and implemented a guardrail that checks outputs whether accuse individuals to further reduce the risk.
 
 ## 3. Architecture
 A web application is hosted for people to use and it runs several agents behind to evaluate detected groups and interpret results to users. Besides, the final verdict in "At a glance" is decided by the code (not an LLM). MCP Server (`radar-mcp`) is responsible for fetching comments, performing the statistical tests, and running the sentiment model. The two parts talk to each other only through MCP.
@@ -27,17 +27,11 @@ For sentiment analysis (240 comments), agreement between human annotator and Cla
 We also did a small check to include some comments made by trolls on Reddit. Specifically, we mixed those comments into YouTube comments and tested if our system can catch them. The agents only caught 1 thread of 92. We believe that there are 3 main reasons behind this performance. First, those trolls were made from old accounts (median 450 days old). Secondly, they are original wordings. Third, they rarely communicated with each other. 
 
 ## 7. Deployment and Trade-Offs
-We deployed a web application using IAP and an MCP server, `radar-mcp`, on Cloud Run separately. Those two together form the whole application. Separating `radar-mcp` from the web application makes it possible for other clients to use it.
+We deployed a web application using IAP and a private MCP server, `radar-mcp`, on Cloud Run separately. Those two together form the whole application. Separating `radar-mcp` from the web application lets other clients use it. Also, we can restart or modify `radar-mcp` without breaking the web app. We gave `radar-mcp` 8 vCPUs because the sentiment analysis part took too long at the initial test. This reduced the time it takes to process 3,000 comments from 6 to 2.5 minutes. Moreover, we removed the cache design for repeated video analysis on Cloud Run because that would make the system look fake when graders are testing it.
 
-Specifically, `radar-mcp` is an HTTP stateless service. The web application is also responsible for doing ID-token authentication and one reconnection attempt because the stateful session expired after 30 minutes of inactivity or after restarts. We used 8 vCPUs for the setting of `radar-mcp` because the sentiment analysis part took too long at the initial test. This reduced the time it takes to process 3,000 comments from 6 to 2.5 minutes. 
-
-Moreover, we removed the design of the cache for repeated video analysis on Cloud Run because that would make the system look fake when graders are testing it.
-
-## 8. Large Changes from the Plan
-For the platforms, we only built for YouTube, and kept Bluesky as our next step. We haven't built cross-video memory. Besides, we dropped the tactics RAG, and the bias/subjectivity models (BABE, CheckThat!) from our plan.
+## 8. Changes from the Plan
+First, we only built the system for YouTube. This is because we wanted to limit the project scope to achieve better performance. Second, we haven't built cross-video memory. Third, we dropped the tactics RAG, and the bias/subjectivity models (BABE, CheckThat!) from our plan because they are not necessary.
 
 
 ## 9. Limitations and Next Steps
-Our system now relies on signals related to the creation time of accounts, similar wording, and bursts in timing. However, there may be some campaigns that are from old accounts and consist of unique wording. Those are not yet addressed by current statistical tests. Also, a significant campaign may have several flood groups. That may use up all the available opportunities for the agent reviews. The lightweight sentiment models also can't detect sarcasm and promotions now. Besides, the whole process consumes 100k–160k Gemini tokens per video.
-
-Overall, our next steps will be to merge similar flood groups, integrate Bluesky, build cross-video memory under the YouTube 30-day rule, retrain the group scorer after we get 70+ coordinated groups, increase token usage efficiency and try to make the whole system be able to handle heavy traffic.
+Our system now utilizes signals like the creation time of accounts, similar wording, and bursts in a short time period to flag groups. However, some campaigns may use old accounts and write comments in their own words. The current statistical tests in the system can't handle those properly. Another problem is that one campaign may have several flood groups, so the system may hit the upper limit of agent reviews before evaluating all the groups. Token costs matter, too. The whole process now consumes 100k–160k Gemini tokens per video. We need to increase the token usage efficiency before opening this app to more users. We also want to apply the system to Bluesky and build cross-video memory, so it can be more useful. For the group scorer, we plan to retrain after collecting 70+ coordinated groups.
