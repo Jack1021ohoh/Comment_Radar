@@ -4,7 +4,7 @@
 Many people may consider YouTube comment sections as an actual public opinion. However, sometimes, there may be some groups manipulating the information, such as bot networks, paid campaigns, and reply brigades. Therefore, we developed an app to help people verify the comments of a video.
 
 ## 2. Core Principle
-The system only focuses on groups because flagging a single account can be misleading. In Taiwan's "浪人 47" case, individuals were listed as members of an online troll army. However, some of them turned out to be only normal people who were using a VPN or living abroad. We also masked the account IDs and implemented a guardrail that checks whether outputs accuse one account. Those two combined can help protect innocent users even if our system wrongly flags them.
+Our app only evaluates groups and never flags a single account. In Taiwan's "浪人 47" case, some normal users who lived abroad or used a VPN were mistakenly listed as online trolls. We tried to hidden all account ID before sending comments to agents. A guardrail also blocks outputs that accuse each single account. Even if our system flags a group by mistake, those users won't get detected.
 
 ## 3. Architecture
 A web application is hosted for people to use and it runs several agents behind to evaluate detected groups and interpret results to users. Besides, the final verdict in "At a glance" is decided by the code (not an LLM). MCP Server (`radar-mcp`) is responsible for fetching comments, performing the statistical tests, and running the sentiment model. The two parts talk to each other only through MCP.
@@ -33,5 +33,7 @@ We deployed a web application using IAP and a private MCP server, `radar-mcp`, o
 There are three main changes. First, we decided to build our system to work for Youtube only now because we wanted to limit the project scope to achieve better performance. Second, we haven't built cross-video memory. Third, we dropped the tactics RAG, and the bias/subjectivity models from our plan because they are not necessary.
 
 
-## 9. Limitations and Next Steps
-Our system now utilizes signals like the creation time of accounts, similar wording, and bursts in a short period of time to flag groups. However, some campaigns may use old accounts and write comments in their own words. The current statistical tests in the system can't handle those properly. Another problem is that one campaign may have several flood groups, so the system may hit the upper limit of agent reviews before evaluating all the groups. Token cost is also a problem. The whole process now consumes 100k–160k Gemini tokens per video. We need to increase the token usage efficiency before opening this app to more users. We also want to apply the system to Bluesky and build cross-video memory, so it can be more useful. For the group scorer, we plan to retrain after collecting 70+ coordinated groups.
+## 9. Limitations & Next Steps
+Our system uses signals like the creation time of accounts, similar wording, and bursts in a short period of time to flag groups. But some campaigns may use old accounts and write comments in their own words. The current statistical tests in the system can't handle those properly. When a campaign creates multiple flood groups, the system hits the agent review cap and skips some groups. 
+
+The whole process consumes too much Gemini tokens per video. We need to increase the token usage efficiency before opening this app to more users. We also want to apply the system to Bluesky and build cross-video memory, so it can be more useful. For the group scorer, we plan to retrain after collecting greater than 70 coordinated groups.
