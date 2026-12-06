@@ -80,7 +80,7 @@ Candidates screened with the statistics only (no Gemini run yet), 2026-11-30 and
 ### Everyone
 
 - [ ] **DESIGN.md, written by hand by the team.** No AI: it is checked with Pangram. At most 1,000 words, the 6 required sections. Claude must not write or edit it.
-- [ ] **README "Try it":** replace the TODO grader tasks with 3 videos and what a grader should see. Re-run them on the deployed app first; findings can change as comments change.
+- [x] **README "Try it":** 3 videos (CNN promotion ring, Fox News crypto flood, Jubilee with nothing found), each checked on the deployed app on 12-05. Re-run them before grading; findings can change as comments change.
 - [x] **README concepts table:** all 6 concepts are built, including "Offline eval" (`evals/`).
 - [x] **submission.json:** `deploy_url` is set. Authors are set. Graders need a Columbia account to open it (IAP): check that this is fine with the course staff.
 - [ ] **GitHub collaborators:** add `codeboi07`, `bhuvighosh3`, `nniishhh`, `x` (Settings > Collaborators), if the repo is private.

@@ -8,11 +8,11 @@ It also works as a plain summary of a comment section for anyone: how commenters
 
 ## Try it
 
-> TODO: fill in once the demo videos are chosen.
+Checked on the live app in December 2026. Comments keep arriving, so counts can move a little.
 
-1. **A comment section with a promotion ring.** Paste `TODO`. You should see: "Coordinated activity found", a group of young accounts praising one "advisor" in a reply thread within minutes, and the group's comments far more positive than everyone else's.
-2. **An ordinary livestream.** Paste `TODO`. Comments arrive in a burst, but no group holds up: the Defense points to the livestream, and the verdict is "No clear coordination found".
-3. **TODO third task.**
+1. **A promotion ring in the replies.** Paste `https://www.youtube.com/watch?v=hQiUMK-QDjU` (CNN, Jensen Huang reinstated as Nvidia CEO). You should see "Coordinated activity found" and a group of about 20 accounts, all under two weeks old with no uploads, praising the same trading advisors in reply threads. The Defense's innocent reading doesn't hold up, and the groups' comments are far more positive than everyone else's. New accounts push no side of the debate.
+2. **A flood under political news.** Paste `https://www.youtube.com/watch?v=S0czs4wMC2Q` (Fox News, Dana Perino: "This is NOT finished"). You should see "Coordinated activity found" and a flood group of about 20 accounts posting the same crypto ticker within about a minute; one of their comments is among the five most liked. Under "The video and its sides", the point is tagged "Flooded", and new accounts push no side.
+3. **A heated debate with nothing to find.** Paste `https://www.youtube.com/watch?v=xTY0y2wX8WE` (Jubilee, 1 Liberal Man vs 20 MAGA Conservatives). You should see "No clear coordination found" and no groups: new and established accounts split between the sides the same way.
 
 A first run takes about 2.5 minutes on the live app and 100k to 160k Gemini tokens (most of it watching the video); the page fills in as each step finishes. Every analysis on the live app runs in full, a repeat of the same link included: it fetches the comments again, watches the video and runs every agent, so what you see is the system running, never a saved result.
 
