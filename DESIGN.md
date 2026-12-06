@@ -4,7 +4,7 @@
 Many people may consider YouTube comment sections as an actual public opinion. However, sometimes, there may be some groups manipulating the information, such as bot networks, paid campaigns, and reply brigades. Therefore, we developed an app to help people verify the comments of a video.
 
 ## 2. Core Principle
-Our app only evaluates groups and never flags a single account. In Taiwan's "浪人 47" case, some normal users who lived abroad or used a VPN were mistakenly listed as online trolls. We tried to hidden all account ID before sending comments to agents. A guardrail also blocks outputs that accuse each single account. Even if our system flags a group by mistake, those users won't get detected.
+Our app only evaluates groups and never flags a single account. In Taiwan's "浪人 47" case, some normal users who lived abroad or used a VPN were mistakenly listed as online trolls. We tried to hide all account IDs before sending comments to agents. A guardrail also blocks outputs that accuse each single account. Even if our system flags a group by mistake, those users won't be accused individually.
 
 ## 3. Architecture
 A web application is hosted for people to use and it runs several agents behind to evaluate detected groups and interpret results to users. Besides, the final verdict in "At a glance" is decided by the code (not an LLM). MCP Server (`radar-mcp`) is responsible for fetching comments, performing the statistical tests, and running the sentiment model. The two parts talk to each other only through MCP.
