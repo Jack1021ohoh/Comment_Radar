@@ -6,6 +6,8 @@ It also works as a plain summary of a comment section for anyone: how commenters
 
 **Live app:** https://comment-radar-356172035728.us-central1.run.app (sign in with a Columbia account; see [Deploy](#deploy) for why).
 
+**Presentation video:** https://www.youtube.com/watch?v=7Vt9_QWbq9I (6 minutes, with a demo of the live app).
+
 ## Try it
 
 Checked on the live app in December 2026. Comments keep arriving, so counts can move a little.
