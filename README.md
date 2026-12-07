@@ -10,7 +10,7 @@ It also works as a plain summary of a comment section for anyone: how commenters
 
 ## Try it
 
-Checked on the live app in December 2026. Comments keep arriving, so counts can move a little.
+Checked on the live app in December 2026. Comments keep arriving, so counts can move a little. YouTube also removes spam and scam comments, and the accounts behind them, over time. Once it removes a ring's comments the radar can no longer see them, so a task may show a smaller group, or none at all. That is the comment section changing, not the radar: every run fetches the comments live, never a saved copy.
 
 1. **A promotion ring in the replies.** Paste `https://www.youtube.com/watch?v=hQiUMK-QDjU` (CNN, Jensen Huang reinstated as Nvidia CEO). You should see "Coordinated activity found" and a group of about 20 accounts, all under two weeks old with no uploads, praising the same trading advisors in reply threads. The Defense's innocent reading doesn't hold up, and the groups' comments are far more positive than everyone else's. New accounts push no side of the debate.
 2. **A flood under political news.** Paste `https://www.youtube.com/watch?v=S0czs4wMC2Q` (Fox News, Dana Perino: "This is NOT finished"). You should see "Coordinated activity found" and a flood group of about 20 accounts posting the same crypto ticker within about a minute; one of their comments is among the five most liked. Under "The video and its sides", the point is tagged "Flooded", and new accounts push no side.
