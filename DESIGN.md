@@ -7,7 +7,7 @@ Many people may consider YouTube comment sections as an actual public opinion. H
 
 ## 2. Design
 
-The system reads the YouTube video, its comments, and the accounts' public profile information to analyze the discussion. The agents can use read-only tools in MCP. After that, it produces a report that users can download as a PDF file. The following are the details.
+The system reads the YouTube video, its comments, and the accounts' public profile information to analyze the discussion. The agents can use read-only tools in MCP. After that, it produces a report that users can download as a PDF file. The report includes the main findings, the verdict, top comments, the detected groups, commenters' stance, and tone of comments. The following are the details.
 
 ![Comment Radar architecture](docs/images/architecture.png)
 
